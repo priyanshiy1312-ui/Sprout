@@ -95,3 +95,15 @@ code{background:var(--sage);padding:1px 6px;border-radius:6px}
 .today-list button { min-width: 44px; font-size: 1.25rem }
 .today-list button:disabled { opacity: .45; cursor: default }
 #more-tasks { margin: 12px 0; max-width: 100%; white-space: normal }
+
+/* Subject colors supplement readable subject names, never replace them. */
+.subject-dot {
+  display: inline-block; width: .85em; height: .85em; margin-inline-end: .45em;
+  border-radius: 50%; background: var(--subject-color); border: 1px solid var(--ink);
+  vertical-align: baseline;
+}
+.subject-colors { margin-top: 24px }
+.subject-colors h2 { font-size: 1.25rem }
+.subject-color-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px }
+.subject-color-grid label { display: flex; align-items: center; gap: 10px; min-height: 44px; overflow-wrap: anywhere }
+.subject-color-grid input[type=color] { width: 48px; height: 44px; flex: none; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); cursor: pointer }

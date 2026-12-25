@@ -6,8 +6,66 @@ import { visibleTasks, plantStage, parseTasks, moveTask, toggleTask, deleteTask 
 import { loadState, saveState } from "./storage.js";
 import { newFocusTimer, pauseOrResume, switchTimerMode, advanceTimer, formatTime } from "./focus-timer.js";
 const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const KEY='sprout.v1',DEF={set:{dys:0,size:16,hc:0,rm:0,calm:0,theme:'auto'},name:'',subs:[],time:'Morning',energy:null,tasks:[],hist:[],completionHistory:[],occurrenceHistory:[],streak:0};
+const KEY='sprout.v1',DEF={set:{dys:0,size:16,hc:0,rm:0,calm:0,theme:'auto'},name:'',subs:[],time:'Morning',energy:null,tasks:[],hist:[],completionHistory:[],occurrenceHistory:[],streak:0,subjectColors:{}};
 let S=loadState(localStorage,DEF,KEY);
+const palette = ['#3976b8','#8b5ca8','#38845b','#b36b25','#b34f70','#237f86','#886b36','#635bc0','#a54b3c','#526b80'];
+const subjectKey = subject => String(subject || 'General').trim().toLowerCase() || 'general';
+const validColor = color => typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color);
+ function subjectColor(subject) {
+  const key = subjectKey(subject);
+  const colors = { ...S.subjectColors };
+
+  const subjects = [...new Set([
+    ...S.subs.map(subjectKey),
+    ...S.tasks.map(task => subjectKey(task.s)),
+    key
+  ])];
+
+  const used = new Set(
+    Object.values(colors)
+      .filter(validColor)
+      .map(color => color.toLowerCase())
+  );
+
+  for (const name of subjects) {
+    if (validColor(colors[name])) continue;
+
+    let color = palette.find(value => !used.has(value));
+
+    if (!color) {
+      let index = used.size;
+      do {
+        color = '#' + ((index++ * 2654435761 >>> 0)
+          & 0xffffff).toString(16).padStart(6, '0');
+      } while (used.has(color));
+    }
+
+    colors[name] = color;
+    used.add(color);
+  }
+
+  if (JSON.stringify(S.subjectColors) !== JSON.stringify(colors)) {
+  S.subjectColors = colors;
+  save();
+  }
+
+  return colors[key];
+}
+function subjectDot(subject) {
+  return `<span class="subject-dot" aria-hidden="true" style="--subject-color:${subjectColor(subject)}"></span>`;
+}
+function subjectColorPanel() {
+  const subjects = [...new Map([...S.subs, ...S.tasks.map(task => task.s || 'General')]
+    .map(subject => [subjectKey(subject), subject])).values()];
+  if (!subjects.length) return '';
+  return `<section class="card subject-colors" aria-labelledby="subject-colors-title">
+    <h2 id="subject-colors-title">Subject colors</h2>
+    <p class="mut">Choose a color for each subject. Your choices are saved on this device.</p>
+    <div class="subject-color-grid">${subjects.map((subject, i) => `<label for="subject-color-${i}">
+      <input id="subject-color-${i}" type="color" data-subject-color="${esc(subjectKey(subject))}" value="${subjectColor(subject)}">
+      <span>${esc(subject)}</span></label>`).join('')}</div></section>`;
+}
+
 function save(){
   if (S.recommendationOrder && day) S.recommendationOrder = todayPlan().order;
   if (!saveState(localStorage, S, KEY)) $('#err').hidden = false;
@@ -99,7 +157,7 @@ function priorityFields(task = {}) {
 }
 
 function planSummary(t) {
-  return `<b>${esc(t.t)}</b>${t.done?' ✓ done':''}<br><span class="mut" style="font-size:.875rem">${esc(t.s)} · ${esc(t.m||25)} min · First step: ${esc(t.tiny)}</span>${prioritySummary(t)}${scheduleSummary(t)}`;
+  return `${subjectDot(t.s)}<b>${esc(t.t)}</b>${t.done?' ✓ done':''}<br><span class="mut" style="font-size:.875rem">${esc(t.s)} · ${esc(t.m||25)} min · First step: ${esc(t.tiny)}</span>${prioritySummary(t)}${scheduleSummary(t)}`;
 }
 
 function prioritySummary(task, info = deadlineInfo(task, day)) {
@@ -131,7 +189,7 @@ function todayList(plan, limit) {
     return `<li>
       <label for="c${id}"><input type="checkbox" id="c${id}" data-a="tog"
         data-occurrence="${occurrenceKey(t) || ''}" data-v="${id}" ${t.done ? 'checked' : ''}>
-        <span><b class="${t.done ? 'd' : ''}">${esc(low ? t.tiny : t.t)}</b><br>
+        <span>${subjectDot(t.s)}<b class="${t.done ? 'd' : ''}">${esc(low ? t.tiny : t.t)}</b><br>
         <span class="mut">${esc(context)}${t.done ? ' · Done ✓' : ''}</span>
         ${prioritySummary(t, item)}${scheduleSummary(t)}</span>
       </label>
@@ -193,7 +251,7 @@ function completionLog() {
   return `<details class="card" id="recurring-history">
     <summary>Recurring task history (${S.occurrenceHistory.length})</summary>
     <ol>${S.occurrenceHistory.slice().reverse().map(entry => `<li>
-      <b>${esc(entry.title)}</b> · ${esc(entry.subject)}
+      ${subjectDot(entry.subject)}<b>${esc(entry.title)}</b> · ${esc(entry.subject)}
       <div class="mut">Scheduled ${displayDate(entry.scheduledFor)} · Completed ${displayDate(entry.completedOn)}</div>
     </li>`).join('')}</ol>
   </details>`;
@@ -300,6 +358,7 @@ return `<div style="max-width:760px;margin:auto"><h1>My tasks</h1><p class="mut"
 <form data-a="bulk" class="card" style="margin-bottom:24px"><label class="f" for="bk">Add several tasks at once</label><p class="mut" style="font-size:.875rem;margin:0 0 8px">One per line. Optional format: <code>Subject: task | minutes | tiny first step</code></p><textarea id="bk" rows="5" placeholder="Maths: Practise integration | 30 | Solve one example&#10;Read chapter 5&#10;History: Revise dates | 20"></textarea><div class="row" style="margin-top:12px"><button class="b" type="submit">Add tasks</button><button class="b o" type="button" data-a="demo">Load demo tasks</button></div></form>
 <div class="row" style="justify-content:space-between;margin-bottom:12px"><h2 style="margin:0;font-size:1.25rem">Your tasks (${S.tasks.length})</h2><span class="row"><button class="b o" data-a="rst">Reset progress</button><button class="b o" data-a="clr">${S._cf?'Tap again to delete all':'Clear all'}</button></span></div>
 ${S.tasks.length?`<ul class="tl">${S.tasks.map(row).join('')}</ul>`:'<div class="card" style="text-align:center"><div aria-hidden="true" style="font-size:3rem">📝</div><h2>No tasks yet</h2><p class="mut" style="margin:0">Paste a few lines above to get started.</p></div>'}
+${subjectColorPanel()}
 ${completionLog()}
 <div class="row" style="margin-top:24px"><a class="b o" href="#/onboard">Edit my name, subjects and study time</a><a class="b" href="#/checkin">Back to my day</a></div></div>`},
 design:()=>`<div style="max-width:760px;margin:auto"><h1>Design decisions</h1><h2>The problem</h2><p>Students abandon planners because long lists feel like accusations on low-energy days. Guilt leads to avoidance, avoidance leads to quitting.</p><h2>Personas</h2><div class="grid"><div class="card"><h3>Meera, 19, first-year engineering</h3><p class="mut" style="margin:0">Juggles six subjects and variable sleep. Needs permission to do less on bad days without feeling behind.</p></div><div class="card"><h3>Sam, 21, dyslexia, final-year</h3><p class="mut" style="margin:0">Dense screens tire him. Needs adjustable type, spacing and a way to hide clutter.</p></div></div><h2 style="margin-top:32px">Why each choice</h2><ul><li><b>Energy check-in first:</b> the plan follows the person, not the reverse.</li><li><b>Max two tiny steps on Low days:</b> lowers the barrier to starting; whitespace and soft surfaces lower visual load.</li><li><b>A plant, not a score:</b> growth feedback rewards progress without punishing missed days.</li><li><b>Accessibility panel on every page:</b> settings persist and include dyslexia mode, text size, high contrast, reduced motion and calm mode.</li><li><b>Never colour alone:</b> chips show ✓, done tasks show “Done ✓”, chart bars carry letters and patterns.</li><li><b>Your tasks, your words:</b> add many tasks at once, edit any detail and reorder; the top of the list is what appears on Low days.</li><li><b>Focus mode:</b> one number, big and readable; a break button removes the guilt of stopping.</li></ul></div>`
@@ -393,6 +452,23 @@ else if(a==='pause'){T=pauseOrResume(T);say(T.run?'Timer resumed':'Timer paused'
 else if(a==='brk'){const wasFocus=T.mode==='focus';T=switchTimerMode(T);say(wasFocus?'Break started. Five minutes.':'Back to focus.');$('#fm').textContent='';paint()}});
 document.addEventListener('change', e => {
   const input = e.target;
+  if (input.hasAttribute('data-subject-color')) {
+    if (!validColor(input.value)) return;
+    S.subjectColors = { ...S.subjectColors, [input.dataset.subjectColor]: input.value };
+    save();
+    // Update read-only rows without discarding an open task editor or draft.
+    for (const row of document.querySelectorAll('[data-summary]')) {
+      row.innerHTML = planSummary(S.tasks[row.dataset.summary]);
+    }
+    const history = $('#recurring-history');
+    if (history) {
+      const open = history.open;
+      history.outerHTML = completionLog();
+      $('#recurring-history').open = open;
+    }
+    say('Subject color updated');
+    return;
+  }
   if (input.name === 'frequency') {
     const options = input.form.querySelector('.repeat-options');
     options.hidden = !input.value;
