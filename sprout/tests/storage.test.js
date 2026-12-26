@@ -62,3 +62,54 @@ it('restores valid optional planning data and sanitizes only invalid fields and 
     storage.removeItem(STORAGE_KEY);
   }
 });
+
+it('persists and sanitizes custom Pomodoro settings and focus session history', () => {
+  const storage = localStorage;
+  const pomodoroDefaults = {
+    ...defaults,
+    pomodoro: { focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, longBreakInterval: 4, customized: false, sound: false },
+    focusHistory: [],
+  };
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      pomodoro: { focusMinutes: 45, shortBreakMinutes: 10, longBreakMinutes: 999, longBreakInterval: 3, customized: true, sound: true },
+      focusHistory: [
+        { id: '1', completedAt: '2026-12-26T09:00:00.000Z', date: '2026-12-26', durationMinutes: 45, mode: 'focus', energy: 'great' },
+        { id: 'bad', completedAt: 'invalid', date: '2026-12-26', durationMinutes: 25, mode: 'focus' },
+      ],
+    }));
+    const loaded = loadState(storage, pomodoroDefaults);
+    expect(loaded.pomodoro).toEqual({
+      focusMinutes: 45,
+      shortBreakMinutes: 10,
+      longBreakMinutes: 60,
+      longBreakInterval: 3,
+      customized: true,
+      sound: true,
+    });
+    expect(loaded.focusHistory).toHaveLength(1);
+    expect(loaded.focusHistory[0]).toMatchObject({ id: '1', durationMinutes: 45, mode: 'focus', energy: 'great', status: 'completed' });
+  } finally {
+    storage.removeItem(STORAGE_KEY);
+  }
+});
+
+it('persists valid activeTimer and discards corrupted activeTimer state', () => {
+  const storage = localStorage;
+  const timerDefaults = { ...defaults, activeTimer: null };
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      activeTimer: { on: true, mode: 'focus', total: 1500, left: 600, run: true, endsAt: 1798279200000, sessionId: 's-9' },
+    }));
+    expect(loadState(storage, timerDefaults).activeTimer).toMatchObject({
+      on: true, mode: 'focus', total: 1500, left: 600, run: true, sessionId: 's-9',
+    });
+
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      activeTimer: { on: true, mode: 'focus', total: 1500, left: -10, run: true },
+    }));
+    expect(loadState(storage, timerDefaults).activeTimer).toBeNull();
+  } finally {
+    storage.removeItem(STORAGE_KEY);
+  }
+});
