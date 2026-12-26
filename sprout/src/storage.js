@@ -1,5 +1,6 @@
 import { calendar, nextOccurrence, occurrenceKey, taskDeadline } from './recurrence.js';
 import { cleanOrder, taskPriority } from './prioritization.js';
+import { normalizePomodoroSettings, sanitizeFocusHistory } from './focus-timer.js';
 
 export const STORAGE_KEY = 'sprout.v1';
 
@@ -50,9 +51,14 @@ export function loadState(storage, defaults, key = STORAGE_KEY) {
     }
     if ('recommendationOrder' in restored)
       restored.recommendationOrder = cleanOrder(restored.tasks || [], restored.recommendationOrder);
+    if ('focusHistory' in defaults || 'focusHistory' in restored)
+      restored.focusHistory = sanitizeFocusHistory(restored.focusHistory);
     const settings = restored.set && typeof restored.set === 'object' && !Array.isArray(restored.set)
       ? restored.set : {};
-    return { ...defaults, ...restored, set: { ...defaults.set, ...settings } };
+    const merged = { ...defaults, ...restored, set: { ...defaults.set, ...settings } };
+    if ('pomodoro' in defaults || 'pomodoro' in restored)
+      merged.pomodoro = normalizePomodoroSettings(restored.pomodoro, defaults.pomodoro);
+    return merged;
   } catch {
     return structuredClone(defaults);
   }
