@@ -7,12 +7,13 @@ import { loadState, saveState } from "./storage.js";
 import {
   DEFAULT_POMODORO, MIN_DURATION, MAX_FOCUS_MINUTES, MAX_BREAK_MINUTES,
   MIN_LONG_BREAK_INTERVAL, MAX_LONG_BREAK_INTERVAL,
-  normalizePomodoroSettings, newFocusTimer, pauseOrResume, resetTimer,
+  validateDurationInput, normalizePomodoroSettings, newFocusTimer, pauseOrResume, resetTimer,
   recommendedBreakType, switchTimerMode, applyTimerDurations,
-  advanceTimer, recordFocusSession, summarizeFocusHistory, formatTime,
+  syncTimer, elapsedSessionSeconds, recordFocusSession, sanitizeActiveTimer,
+  filterFocusHistory, summarizeFocusHistory, formatTime,
 } from "./focus-timer.js";
 const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const KEY='sprout.v1',DEF={set:{dys:0,size:16,hc:0,rm:0,calm:0,theme:'auto'},pomodoro:{...DEFAULT_POMODORO},name:'',subs:[],time:'Morning',energy:null,tasks:[],hist:[],completionHistory:[],occurrenceHistory:[],focusHistory:[],streak:0};
+const KEY='sprout.v1',DEF={set:{dys:0,size:16,hc:0,rm:0,calm:0,theme:'auto'},pomodoro:{...DEFAULT_POMODORO},activeTimer:null,name:'',subs:[],time:'Morning',energy:null,tasks:[],hist:[],completionHistory:[],occurrenceHistory:[],focusHistory:[],streak:0};
 let S=loadState(localStorage,DEF,KEY);
 function save(){
   if (S.recommendationOrder && day) S.recommendationOrder = todayPlan().order;
@@ -49,6 +50,7 @@ function watchMidnight() {
   const changed = reconcileDay(now);
   const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
   midnightTimer = setTimeout(watchMidnight, midnight - now);
+  if (T.on && T.run) tick();
   // Keep an active focus session or an in-progress edit intact.
   if (!changed) return;
   if (location.hash.split('?')[0] === '#/today') draw(true);
@@ -234,38 +236,117 @@ function activePomodoroOptions() {
   };
 }
 
+function persistActiveTimer() {
+  if (T && T.on) {
+    const { iv, ...snapshot } = T;
+    S.activeTimer = sanitizeActiveTimer(snapshot);
+  } else {
+    S.activeTimer = null;
+  }
+  save();
+}
+
+function recordSessionIfNeeded(status = 'completed') {
+  if (!T || T.mode !== 'focus' || T.recorded) return null;
+  const now = new Date();
+  const result = recordFocusSession(S.focusHistory, T, {
+    now,
+    dateKey: day,
+    energy: S.energy,
+    status,
+  });
+  if (!result.entry) return null;
+  S.focusHistory = result.history;
+  T = result.timer;
+  S._fhcf = false;
+  persistActiveTimer();
+  const fh = $('#focus-history');
+  if (fh) fh.innerHTML = focusHistoryInner();
+  return result.entry;
+}
+
+function getNotificationStatus() {
+  try {
+    if (typeof Notification === 'undefined') return 'unsupported';
+    return Notification.permission || 'default';
+  } catch {
+    return 'unsupported';
+  }
+}
+
 function focusStatsText() {
   const stats = summarizeFocusHistory(S.focusHistory, day);
   const interval = T.longBreakInterval || S.pomodoro?.longBreakInterval || DEFAULT_POMODORO.longBreakInterval;
   const completed = Number.isInteger(T.completedFocus) ? T.completedFocus : stats.todaySessions;
   const cyclePos = completed % interval;
   const cycleLabel = completed > 0 && cyclePos === 0 ? `${interval}/${interval}` : `${cyclePos}/${interval}`;
-  return `Today: ${stats.todaySessions} ${stats.todaySessions === 1 ? 'session' : 'sessions'} (${stats.todayMinutes} min) · Cycle: ${cycleLabel}`;
+  return `Today: ${stats.todaySessions} completed (${stats.todayMinutes} min) · Cycle: ${cycleLabel}`;
 }
+
+function formatSessionEntry(entry) {
+  const status = entry.status || 'completed';
+  const energyLabel = entry.energy && EN[entry.energy] ? ` · ${EN[entry.energy].t} energy` : '';
+  const statusLabel = status === 'completed'
+    ? 'Completed'
+    : status === 'cancelled'
+      ? 'Cancelled'
+      : 'Interrupted';
+  const durationLabel = status === 'completed'
+    ? `${entry.durationMinutes}-min focus`
+    : `${Math.max(1, Math.round((entry.elapsedSeconds || 60) / 60))} of ${entry.plannedMinutes || entry.durationMinutes}-min focus`;
+  return `<li><b>${durationLabel}</b> · <span class="fh-badge fh-${status}">${statusLabel}</span>${energyLabel}<div class="mut">${esc(displaySessionTime(entry.completedAt))}</div></li>`;
+}
+
+let fhFilter = { date: '', duration: 'all', status: 'all' };
 
 function focusHistoryInner() {
   const list = Array.isArray(S.focusHistory) ? S.focusHistory : [];
   const stats = summarizeFocusHistory(list, day);
-  const header = `<summary>Session history (${stats.totalSessions})</summary>`;
+  const header = `<summary>Session history (${stats.allEntries})</summary>`;
   if (!list.length) {
-    return `${header}<p class="mut" style="margin:12px 0 0">Completed focus sessions will appear here.</p>`;
+    return `${header}<p class="mut" style="margin:12px 0 0">Completed, interrupted, and cancelled focus sessions will appear here.</p>`;
   }
-  const items = list.slice().reverse().slice(0, 20).map(entry => {
-    const energyLabel = entry.energy && EN[entry.energy] ? ` · ${EN[entry.energy].t} energy` : '';
-    return `<li><b>${entry.durationMinutes}-min focus</b>${energyLabel}<div class="mut">${esc(displaySessionTime(entry.completedAt))}</div></li>`;
-  }).join('');
+  const filtered = filterFocusHistory(list, fhFilter);
+  const hasFilter = Boolean(fhFilter.date || fhFilter.duration !== 'all' || fhFilter.status !== 'all');
+  const filters = `<div class="fh-filters" role="group" aria-label="Filter session history">
+    <label for="fh-date">Date<input id="fh-date" type="date" data-fh="date" value="${esc(fhFilter.date)}"></label>
+    <label for="fh-duration">Duration<select id="fh-duration" data-fh="duration">
+      <option value="all" ${fhFilter.duration === 'all' ? 'selected' : ''}>All lengths</option>
+      <option value="short" ${fhFilter.duration === 'short' ? 'selected' : ''}>15 min or less</option>
+      <option value="medium" ${fhFilter.duration === 'medium' ? 'selected' : ''}>16–30 min</option>
+      <option value="long" ${fhFilter.duration === 'long' ? 'selected' : ''}>Over 30 min</option>
+    </select></label>
+    <label for="fh-status">Status<select id="fh-status" data-fh="status">
+      <option value="all" ${fhFilter.status === 'all' ? 'selected' : ''}>All statuses</option>
+      <option value="completed" ${fhFilter.status === 'completed' ? 'selected' : ''}>Completed</option>
+      <option value="interrupted" ${fhFilter.status === 'interrupted' ? 'selected' : ''}>Interrupted</option>
+      <option value="cancelled" ${fhFilter.status === 'cancelled' ? 'selected' : ''}>Cancelled</option>
+    </select></label>
+    ${hasFilter ? '<button type="button" class="lnk" data-a="fh-reset-filters">Clear filters</button>' : ''}
+  </div>`;
+  const items = filtered.slice().reverse().slice(0, 20).map(formatSessionEntry).join('');
+  const listMarkup = filtered.length
+    ? `<ol class="fh-list">${items}</ol>`
+    : '<p class="mut" style="margin:8px 0 12px">No sessions match the selected filters.</p>';
+  const clearControls = S._fhcf
+    ? `<div class="row fh-confirm" role="group" aria-label="Confirm clearing session history">
+        <span class="mut">Clear all ${stats.allEntries} recorded sessions?</span>
+        <button type="button" class="b c fh-clear" id="fh-confirm-btn" data-a="fh-confirm-clear">Confirm clear</button>
+        <button type="button" class="b o fh-clear" data-a="fh-cancel-clear">Cancel</button>
+      </div>`
+    : `<button type="button" class="b o fh-clear" id="fh-clear-btn" data-a="fh-clear">Clear history</button>`;
   return `${header}
-    <p class="mut" style="margin:12px 0 8px">Total: ${stats.totalSessions} ${stats.totalSessions === 1 ? 'session' : 'sessions'} · ${stats.totalMinutes} min focused (Today: ${stats.todaySessions} · ${stats.todayMinutes} min)</p>
-    <ol class="fh-list">${items}</ol>
-    <button type="button" class="b o fh-clear" data-a="fh-clear">${S._fhcf ? 'Tap again to clear history' : 'Clear history'}</button>`;
+    <p class="mut" style="margin:12px 0 8px">Completed: ${stats.totalSessions} · ${stats.totalMinutes} min focused (Today: ${stats.todaySessions} · ${stats.todayMinutes} min)${stats.interruptedSessions ? ` · ${stats.interruptedSessions} interrupted/cancelled` : ''}</p>
+    ${filters}
+    ${listMarkup}
+    ${clearControls}`;
 }
 
 function focusSettingsInner() {
   const p = normalizePomodoroSettings(S.pomodoro);
   const focusVal = activeFocusMinutes();
-  const hasNotify = typeof Notification !== 'undefined';
-  const perm = hasNotify ? Notification.permission : 'unsupported';
-  const notifyControl = !hasNotify
+  const perm = getNotificationStatus();
+  const notifyControl = perm === 'unsupported'
     ? '<p class="mut fh-note">Browser notifications are not supported here. In-app alerts stay active.</p>'
     : perm === 'granted'
       ? '<p class="mut fh-note">Browser notifications enabled ✓</p>'
@@ -274,11 +355,12 @@ function focusSettingsInner() {
         : '<button type="button" class="b o" data-a="notify-perm" id="notify-perm-btn">Enable browser notifications</button>';
   return `<summary>Customize timer</summary>
     <form data-a="pomo-save" class="pomo-form" novalidate>
+      <p class="mut fh-note" id="pomo-hint">Whole minutes only. Focus: ${MIN_DURATION}–${MAX_FOCUS_MINUTES}, breaks: ${MIN_DURATION}–${MAX_BREAK_MINUTES}, interval: ${MIN_LONG_BREAK_INTERVAL}–${MAX_LONG_BREAK_INTERVAL} sessions.</p>
       <div class="pomo-grid">
-        <label for="pm-focus">Focus (min)<input id="pm-focus" name="focusMinutes" type="number" min="${MIN_DURATION}" max="${MAX_FOCUS_MINUTES}" step="1" value="${focusVal}" required></label>
-        <label for="pm-short">Short break (min)<input id="pm-short" name="shortBreakMinutes" type="number" min="${MIN_DURATION}" max="${MAX_BREAK_MINUTES}" step="1" value="${p.shortBreakMinutes}" required></label>
-        <label for="pm-long">Long break (min)<input id="pm-long" name="longBreakMinutes" type="number" min="${MIN_DURATION}" max="${MAX_BREAK_MINUTES}" step="1" value="${p.longBreakMinutes}" required></label>
-        <label for="pm-interval">Long break after<input id="pm-interval" name="longBreakInterval" type="number" min="${MIN_LONG_BREAK_INTERVAL}" max="${MAX_LONG_BREAK_INTERVAL}" step="1" value="${p.longBreakInterval}" required></label>
+        <label for="pm-focus">Focus (min)<input id="pm-focus" name="focusMinutes" type="number" inputmode="numeric" min="${MIN_DURATION}" max="${MAX_FOCUS_MINUTES}" step="1" value="${focusVal}" aria-describedby="pomo-hint pomo-error" required></label>
+        <label for="pm-short">Short break (min)<input id="pm-short" name="shortBreakMinutes" type="number" inputmode="numeric" min="${MIN_DURATION}" max="${MAX_BREAK_MINUTES}" step="1" value="${p.shortBreakMinutes}" aria-describedby="pomo-hint pomo-error" required></label>
+        <label for="pm-long">Long break (min)<input id="pm-long" name="longBreakMinutes" type="number" inputmode="numeric" min="${MIN_DURATION}" max="${MAX_BREAK_MINUTES}" step="1" value="${p.longBreakMinutes}" aria-describedby="pomo-hint pomo-error" required></label>
+        <label for="pm-interval">Long break after<input id="pm-interval" name="longBreakInterval" type="number" inputmode="numeric" min="${MIN_LONG_BREAK_INTERVAL}" max="${MAX_LONG_BREAK_INTERVAL}" step="1" value="${p.longBreakInterval}" aria-describedby="pomo-hint pomo-error" required></label>
       </div>
       <label class="sw"><input type="checkbox" name="sound" ${p.sound ? 'checked' : ''}> Gentle sound alert on completion</label>
       <div class="row" style="margin-top:4px">${notifyControl}</div>
@@ -415,14 +497,14 @@ focus:()=>`<div class="fs"><div class="fs-inner">
   <button type="button" class="chip" data-a="tmode" data-v="longBreak" aria-pressed="false">Long break</button>
 </div>
 <p id="mode" class="mut" style="font-size:1.25rem;font-weight:500">Focus time</p>
-<div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="90" fill="none" stroke="var(--sage)" stroke-width="10"/><circle id="rg" cx="100" cy="100" r="90" fill="none" stroke="var(--btn)" stroke-width="10" stroke-linecap="round" stroke-dasharray="565.5" stroke-dashoffset="0"/></svg><div class="in"><div class="tm" id="tm">--:--</div></div></div>
+<div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="90" fill="none" stroke="var(--sage)" stroke-width="10"/><circle id="rg" cx="100" cy="100" r="90" fill="none" stroke="var(--btn)" stroke-width="10" stroke-linecap="round" stroke-dasharray="565.5" stroke-dashoffset="0"/></svg><div class="in"><div class="tm" id="tm" role="timer" aria-live="off">--:--</div></div></div>
 <p id="fstats" class="mut fh-stats"></p>
 <p id="fm" class="mut" role="status" aria-live="polite" style="min-height:1.6em;margin-top:12px"></p>
-<div class="row" style="justify-content:center">
+<div class="row fs-actions" style="justify-content:center">
   <button class="b" id="pb" data-a="pause">Pause</button>
   <button class="b o" id="rb" data-a="treset">Reset</button>
   <button class="b o" id="bb" data-a="brk">I need a break</button>
-  <a class="b o" href="#/today">Finish</a>
+  <a class="b o" id="fb" data-a="tfinish" href="#/today">Finish</a>
 </div>
 <div class="fs-panels">
   <details class="card fs-panel" id="timer-settings">${focusSettingsInner()}</details>
@@ -469,13 +551,38 @@ let T={on:false},lastStage=0;
 const NAVL=[['today','Today'],['plan','My tasks'],['checkin','Check-in'],['insights','Insights'],['design','Design notes']];
 function draw(keep){reconcileDay();const r=location.hash.replace('#/','').split('?')[0];let v=V[r]?r:'';if((v==='today'||v==='focus')&&!S.energy){location.replace('#/checkin');return}
 const id=keep&&document.activeElement&&document.activeElement.id;clearInterval(T.iv);
-if(v==='focus'){if(!T.on){const opts=activePomodoroOptions();T=newFocusTimer(opts.focusMinutes,opts)}}else T={on:false};
+if(v==='focus'){
+  if(!T.on){
+    const restored=sanitizeActiveTimer(S.activeTimer);
+    if(restored){
+      T=restored;
+    }else{
+      const opts=activePomodoroOptions();
+      T=newFocusTimer(opts.focusMinutes,{...opts,nowMs:Date.now()});
+    }
+    persistActiveTimer();
+  }
+}else{
+  T={on:false};
+}
 $('#nav').innerHTML=(v===''||v==='onboard')?`<a href="#/design">Design notes</a><button class="lnk" data-a="ap" aria-haspopup="dialog">♿ Accessibility</button>`:NAVL.map(x=>`<a href="#/${x[0]}" ${x[0]===v?'aria-current="page"':''} class="${x[0]==='insights'||x[0]==='design'?'ne':''}">${x[1]}</a>`).join('')+`<button class="lnk" data-a="ap" aria-haspopup="dialog">♿ Accessibility</button>`;
 const draft = keep && v === 'today' && $('#nt')?.value;
 $('#main').innerHTML=V[v]();
 if (draft && $('#nt')) $('#nt').value = draft;
 if(v==='today')S._ls=stage();
-if(v==='focus'){paint();T.iv=setInterval(tick,1000);say('Focus timer started')}
+if(v==='focus'){
+  if(T.run)T=syncTimer(T,Date.now());
+  paint();
+  if(T.left===0&&!T.recorded){
+    tickCompletion();
+  }else if(T.run){
+    T.iv=setInterval(tick,1000);
+    say('Focus timer active');
+  }else{
+    say('Focus timer paused');
+  }
+  persistActiveTimer();
+}
 if(keep){const el=id&&document.getElementById(id);el&&el.focus()}else{window.scrollTo(0,0);$('#main').focus({preventScroll:true})}}
 const fmt=formatTime;
 function paint(){
@@ -496,28 +603,32 @@ function paint(){
   const fstats=$('#fstats');
   if(fstats)fstats.textContent=focusStatsText();
 }
+let lastAnnouncedMinute = null;
+function tickCompletion(){
+  if(T.mode==='focus'){
+    recordSessionIfNeeded('completed');
+    const nextKind=recommendedBreakType(T);
+    const nextMins=Math.round((nextKind==='long'?T.longBreak:T.shortBreak)/60);
+    notifyCompletion(`Focus session complete. Nice work! Ready for a ${nextMins}-minute ${nextKind} break?`);
+  }else{
+    notifyCompletion('Break over. Ready when you are.');
+  }
+  clearInterval(T.iv);
+  persistActiveTimer();
+  paint();
+}
 function tick(){
   if(!T.run)return;
-  T=advanceTimer(T);
+  T=syncTimer(T,Date.now());
   if(T.left===0){
-    if(T.mode==='focus'){
-      const result=recordFocusSession(S.focusHistory,T,{now:new Date(),dateKey:day,energy:S.energy});
-      if(result.entry){
-        S.focusHistory=result.history;
-        T=result.timer;
-        S._fhcf=false;
-        save();
-        const fh=$('#focus-history');
-        if(fh)fh.innerHTML=focusHistoryInner();
-      }
-      const nextKind=recommendedBreakType(T);
-      const nextMins=Math.round((nextKind==='long'?T.longBreak:T.shortBreak)/60);
-      notifyCompletion(`Focus session complete. Nice work! Ready for a ${nextMins}-minute ${nextKind} break?`);
-    }else{
-      notifyCompletion('Break over. Ready when you are.');
-    }
-  }else if(T.left%60===0){
-    say(Math.floor(T.left/60)+' minutes left');
+    lastAnnouncedMinute=null;
+    tickCompletion();
+    return;
+  }
+  const mins=Math.floor(T.left/60);
+  if(T.left%60===0&&mins>0&&lastAnnouncedMinute!==mins){
+    lastAnnouncedMinute=mins;
+    say(mins+' minutes left');
   }
   paint();
 }
@@ -599,31 +710,71 @@ else if(a==='back'){const n=$('#nm');if(n)S.name=n.value.trim();S._ob--;draw()}
 else if(a==='skip'){S._ob=0}
 else if(a==='pause'){
   if(T.left===0){
-    T={...resetTimer(T),run:true};
+    T={...resetTimer(T,Date.now()),run:true};
+    T.endsAt=Date.now()+T.left*1000;
+    lastAnnouncedMinute=null;
+    clearInterval(T.iv);
+    T.iv=setInterval(tick,1000);
     const fm=$('#fm');if(fm){fm.textContent='';fm.classList.remove('fm-done')}
     say('Timer restarted');
   }else{
-    T=pauseOrResume(T);
+    T=pauseOrResume(T,Date.now());
+    clearInterval(T.iv);
+    if(T.run)T.iv=setInterval(tick,1000);
     say(T.run?'Timer resumed':'Timer paused');
   }
+  persistActiveTimer();
   paint();
 }
 else if(a==='treset'){
-  T=resetTimer(T);
+  if(T.mode==='focus'&&!T.recorded&&elapsedSessionSeconds(T)>=1){
+    recordSessionIfNeeded('cancelled');
+  }
+  clearInterval(T.iv);
+  T=resetTimer(T,Date.now());
+  lastAnnouncedMinute=null;
+  persistActiveTimer();
   const fm=$('#fm');if(fm){fm.textContent='';fm.classList.remove('fm-done')}
   say('Timer reset');
   paint();
 }
+else if(a==='tfinish'){
+  if(T.on&&T.run)T=syncTimer(T,Date.now());
+  if(T.mode==='focus'&&!T.recorded){
+    if(T.left===0)recordSessionIfNeeded('completed');
+    else if(elapsedSessionSeconds(T)>=1)recordSessionIfNeeded('interrupted');
+  }
+  clearInterval(T.iv);
+  T={on:false};
+  S.activeTimer=null;
+  save();
+}
 else if(a==='tmode'){
-  T=switchTimerMode(T,v);
+  if(T.on&&T.run)T=syncTimer(T,Date.now());
+  if(T.mode==='focus'&&v!=='focus'&&!T.recorded&&elapsedSessionSeconds(T)>=1){
+    recordSessionIfNeeded(T.left===0?'completed':'interrupted');
+  }
+  clearInterval(T.iv);
+  T=switchTimerMode(T,v,Date.now());
+  lastAnnouncedMinute=null;
+  T.iv=setInterval(tick,1000);
+  persistActiveTimer();
   const fm=$('#fm');if(fm){fm.textContent='';fm.classList.remove('fm-done')}
   const label=v==='focus'?'Focus timer started':v==='longBreak'?'Long break started':'Short break started';
   say(label);
   paint();
 }
 else if(a==='brk'){
+  if(T.on&&T.run)T=syncTimer(T,Date.now());
   const wasFocus=T.mode==='focus';
-  T=switchTimerMode(T);
+  if(wasFocus&&!T.recorded&&elapsedSessionSeconds(T)>=1){
+    recordSessionIfNeeded(T.left===0?'completed':'interrupted');
+  }
+  clearInterval(T.iv);
+  T=switchTimerMode(T,undefined,Date.now());
+  lastAnnouncedMinute=null;
+  T.iv=setInterval(tick,1000);
+  persistActiveTimer();
   const fm=$('#fm');if(fm){fm.textContent='';fm.classList.remove('fm-done')}
   const mins=Math.round(T.total/60);
   say(wasFocus?`${T.breakType==='long'?'Long':'Short'} break started. ${mins} minutes.`:'Back to focus.');
@@ -631,35 +782,67 @@ else if(a==='brk'){
 }
 else if(a==='pomo-reset'){
   S.pomodoro={...DEFAULT_POMODORO};
-  save();
-  if(T.on)T=applyTimerDurations(T,activePomodoroOptions());
+  if(T.on){
+    T=applyTimerDurations(T,activePomodoroOptions(),Date.now());
+    persistActiveTimer();
+  }else{
+    save();
+  }
   const ts=$('#timer-settings');if(ts)ts.innerHTML=focusSettingsInner();
   const fm=$('#fm');if(fm){fm.textContent='Timer durations reset to defaults.';fm.classList.remove('fm-done')}
   say('Timer durations reset to defaults');
   paint();
 }
 else if(a==='fh-clear'){
-  if(S._fhcf){
-    S.focusHistory=[];
-    S._fhcf=false;
-    save();
-    say('Focus session history cleared');
-  }else{
-    S._fhcf=true;
-    say('Tap again to clear focus session history');
-  }
+  S._fhcf=true;
+  const fh=$('#focus-history');if(fh)fh.innerHTML=focusHistoryInner();
+  $('#fh-confirm-btn')?.focus();
+  say('Confirm clearing all focus session history');
+}
+else if(a==='fh-confirm-clear'){
+  S.focusHistory=[];
+  S._fhcf=false;
+  fhFilter={date:'',duration:'all',status:'all'};
+  save();
   const fh=$('#focus-history');if(fh)fh.innerHTML=focusHistoryInner();
   const fstats=$('#fstats');if(fstats)fstats.textContent=focusStatsText();
+  say('Focus session history cleared');
+}
+else if(a==='fh-cancel-clear'){
+  S._fhcf=false;
+  const fh=$('#focus-history');if(fh)fh.innerHTML=focusHistoryInner();
+  $('#fh-clear-btn')?.focus();
+  say('Cancelled clearing history');
+}
+else if(a==='fh-reset-filters'){
+  fhFilter={date:'',duration:'all',status:'all'};
+  const fh=$('#focus-history');if(fh)fh.innerHTML=focusHistoryInner();
+  $('#fh-date')?.focus();
+  say('Session history filters cleared');
 }
 else if(a==='notify-perm'){
-  if(typeof Notification==='undefined'||!Notification.requestPermission)return;
-  Promise.resolve(Notification.requestPermission()).then(permission=>{
-    const ts=$('#timer-settings');if(ts)ts.innerHTML=focusSettingsInner();
-    say(permission==='granted'?'Browser notifications enabled':'Browser notifications not enabled');
-  }).catch(()=>{});
+  if(getNotificationStatus()==='unsupported'||!Notification.requestPermission)return;
+  try{
+    Promise.resolve(Notification.requestPermission()).then(permission=>{
+      const ts=$('#timer-settings');if(ts)ts.innerHTML=focusSettingsInner();
+      say(permission==='granted'?'Browser notifications enabled':'Browser notifications not enabled');
+    }).catch(()=>{
+      const ts=$('#timer-settings');if(ts)ts.innerHTML=focusSettingsInner();
+      say('Browser notifications not enabled. In-app alerts remain active.');
+    });
+  }catch{
+    say('Browser notifications not enabled. In-app alerts remain active.');
+  }
 }});
 document.addEventListener('change', e => {
   const input = e.target;
+  if (input.dataset.fh) {
+    fhFilter = { ...fhFilter, [input.dataset.fh]: input.value };
+    const fh = $('#focus-history');
+    if (fh) fh.innerHTML = focusHistoryInner();
+    document.getElementById('fh-' + input.dataset.fh)?.focus();
+    return;
+  }
   if (input.name === 'frequency') {
     const options = input.form.querySelector('.repeat-options');
     options.hidden = !input.value;
@@ -697,28 +880,28 @@ else if(a==='pomo-save'){
   const setErr=(field,msg)=>{if(errEl)errEl.textContent=msg;field?.setAttribute('aria-invalid','true');field?.focus()};
   for(const el of f.querySelectorAll('[aria-invalid]'))el.removeAttribute('aria-invalid');
   if(errEl)errEl.textContent='';
-  const parseField=(name,min,max,label)=>{
+  const check=(name,min,max,label)=>{
     const el=f.elements[name];
-    const raw=String(el.value).trim();
-    const num=Number(raw);
-    if(!raw||!Number.isInteger(num)||num<min||num>max){
-      setErr(el,`${label} must be a whole number between ${min} and ${max}.`);
-      return null;
-    }
-    return num;
+    const res=validateDurationInput(el.value,min,max,label);
+    if(res.error){setErr(el,res.error);return null}
+    return res.value;
   };
-  const focusMinutes=parseField('focusMinutes',MIN_DURATION,MAX_FOCUS_MINUTES,'Focus duration');
+  const focusMinutes=check('focusMinutes',MIN_DURATION,MAX_FOCUS_MINUTES,'Focus duration');
   if(focusMinutes===null)return;
-  const shortBreakMinutes=parseField('shortBreakMinutes',MIN_DURATION,MAX_BREAK_MINUTES,'Short break duration');
+  const shortBreakMinutes=check('shortBreakMinutes',MIN_DURATION,MAX_BREAK_MINUTES,'Short break duration');
   if(shortBreakMinutes===null)return;
-  const longBreakMinutes=parseField('longBreakMinutes',MIN_DURATION,MAX_BREAK_MINUTES,'Long break duration');
+  const longBreakMinutes=check('longBreakMinutes',MIN_DURATION,MAX_BREAK_MINUTES,'Long break duration');
   if(longBreakMinutes===null)return;
-  const longBreakInterval=parseField('longBreakInterval',MIN_LONG_BREAK_INTERVAL,MAX_LONG_BREAK_INTERVAL,'Long break interval');
+  const longBreakInterval=check('longBreakInterval',MIN_LONG_BREAK_INTERVAL,MAX_LONG_BREAK_INTERVAL,'Long break interval');
   if(longBreakInterval===null)return;
   const sound=Boolean(f.elements.sound?.checked);
   S.pomodoro=normalizePomodoroSettings({focusMinutes,shortBreakMinutes,longBreakMinutes,longBreakInterval,sound,customized:true});
-  save();
-  if(T.on)T=applyTimerDurations(T,activePomodoroOptions());
+  if(T.on){
+    T=applyTimerDurations(T,activePomodoroOptions(),Date.now());
+    persistActiveTimer();
+  }else{
+    save();
+  }
   const fm=$('#fm');if(fm){fm.textContent=`Timer updated: ${focusMinutes}m focus / ${shortBreakMinutes}m short / ${longBreakMinutes}m long.`;fm.classList.remove('fm-done')}
   say('Timer durations saved');
   paint();

@@ -88,7 +88,27 @@ it('persists and sanitizes custom Pomodoro settings and focus session history', 
       sound: true,
     });
     expect(loaded.focusHistory).toHaveLength(1);
-    expect(loaded.focusHistory[0]).toMatchObject({ id: '1', durationMinutes: 45, mode: 'focus', energy: 'great' });
+    expect(loaded.focusHistory[0]).toMatchObject({ id: '1', durationMinutes: 45, mode: 'focus', energy: 'great', status: 'completed' });
+  } finally {
+    storage.removeItem(STORAGE_KEY);
+  }
+});
+
+it('persists valid activeTimer and discards corrupted activeTimer state', () => {
+  const storage = localStorage;
+  const timerDefaults = { ...defaults, activeTimer: null };
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      activeTimer: { on: true, mode: 'focus', total: 1500, left: 600, run: true, endsAt: 1798279200000, sessionId: 's-9' },
+    }));
+    expect(loadState(storage, timerDefaults).activeTimer).toMatchObject({
+      on: true, mode: 'focus', total: 1500, left: 600, run: true, sessionId: 's-9',
+    });
+
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      activeTimer: { on: true, mode: 'focus', total: 1500, left: -10, run: true },
+    }));
+    expect(loadState(storage, timerDefaults).activeTimer).toBeNull();
   } finally {
     storage.removeItem(STORAGE_KEY);
   }
