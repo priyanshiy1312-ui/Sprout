@@ -54,6 +54,7 @@ export function normalizePomodoroSettings(settings, fallback = DEFAULT_POMODORO)
 }
 
 export function newFocusTimer(focusMinutes, options = {}) {
+  const taskId = Number.isSafeInteger(options?.taskId) ? options.taskId : undefined;
   const opts = normalizePomodoroSettings({ ...options, focusMinutes });
   const seconds = opts.focusMinutes * 60;
   const shortBreak = opts.shortBreakMinutes * 60;
@@ -73,6 +74,7 @@ export function newFocusTimer(focusMinutes, options = {}) {
     mode: 'focus',
     breakType: null,
     m: seconds,
+    ...(taskId !== undefined ? { taskId } : {}),
     shortBreak,
     longBreak,
     longBreakInterval: opts.longBreakInterval,
@@ -81,6 +83,7 @@ export function newFocusTimer(focusMinutes, options = {}) {
     sessionId,
     endsAt: nowMs !== null ? nowMs + seconds * 1000 : null,
   };
+
 }
 
 export function pauseOrResume(timer, nowMs = null) {
@@ -230,13 +233,12 @@ export function recordFocusSession(history, timer, { now = new Date(), dateKey, 
     return { history: list, timer: { ...timer, recorded: true }, entry: null };
   }
 
-  const durationMinutes = safeStatus === 'completed'
-    ? plannedMinutes
-    : Math.max(1, Math.round(elapsedSeconds / 60));
+  const durationMinutes = Math.max(1, Math.round(elapsedSeconds / 60));
   const completedAt = now.toISOString();
   const date = typeof dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateKey)
     ? dateKey
     : completedAt.slice(0, 10);
+    const taskId = Number.isSafeInteger(timer.taskId) ? timer.taskId : null;
   const entry = {
     id: `${now.getTime()}-${list.length + 1}`,
     ...(sessionId ? { sessionId } : {}),
@@ -247,6 +249,7 @@ export function recordFocusSession(history, timer, { now = new Date(), dateKey, 
     elapsedSeconds,
     status: safeStatus,
     mode: 'focus',
+    ...(taskId !== null ? { taskId } : {}),
     ...(typeof energy === 'string' && energy ? { energy } : {}),
   };
   const updated = [...list, entry].slice(-MAX_FOCUS_HISTORY);
@@ -259,11 +262,12 @@ export function recordFocusSession(history, timer, { now = new Date(), dateKey, 
     entry,
   };
 }
-
 export function sanitizeActiveTimer(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   if (raw.on !== true) return null;
   if (raw.mode !== 'focus' && raw.mode !== 'break') return null;
+  const {taskId}=raw;
+  const validTaskId = Number.isSafeInteger(taskId)? taskId:undefined;
   const maxTotal = MAX_FOCUS_MINUTES * 60;
   if (!Number.isFinite(raw.total) || raw.total < 60 || raw.total > maxTotal) return null;
   if (!Number.isFinite(raw.left) || raw.left < 0 || raw.left > raw.total) return null;
@@ -289,6 +293,7 @@ export function sanitizeActiveTimer(raw) {
     run,
     m,
     shortBreak,
+    ...(taskId !== undefined ? { taskId } : {}),
     longBreak,
     longBreakInterval,
     completedFocus,
@@ -300,10 +305,13 @@ export function sanitizeActiveTimer(raw) {
 
 export function sanitizeFocusHistory(raw) {
   if (!Array.isArray(raw)) return [];
+
   const seenSessions = new Set();
   const valid = [];
   for (const item of raw) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const taskId=Number.isSafeInteger(item.taskId)?item.taskId:null
+
     if (typeof item.id !== 'string' || !item.id) continue;
     if (typeof item.completedAt !== 'string' || !Number.isFinite(Date.parse(item.completedAt))) continue;
     if (typeof item.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(item.date)) continue;
@@ -334,6 +342,7 @@ export function sanitizeFocusHistory(raw) {
       elapsedSeconds,
       status,
       mode: 'focus',
+      ...(taskId !== null ? { taskId } : {}),
       ...(typeof item.energy === 'string' && item.energy ? { energy: item.energy } : {}),
     });
   }
@@ -353,6 +362,7 @@ export function filterFocusHistory(history, { date = '', duration = 'all', statu
     return true;
   });
 }
+
 
 export function summarizeFocusHistory(history, todayKey) {
   const list = Array.isArray(history) ? history : [];
@@ -383,6 +393,17 @@ export function summarizeFocusHistory(history, todayKey) {
     interruptedSessions,
     allEntries: list.length,
   };
+}
+export function getTaskActualMinutes(history, taskId) {
+  if (!Number.isSafeInteger(taskId)) return 0;
+
+  return (Array.isArray(history) ? history : [])
+    .filter(item =>
+      item?.taskId === taskId &&
+      (item?.status || 'completed') === 'completed'
+    )
+    .reduce((total, item) =>
+      total + (Number.isFinite(item.durationMinutes) ? item.durationMinutes : 0), 0);
 }
 
 export function formatTime(seconds) {

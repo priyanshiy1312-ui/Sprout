@@ -10,7 +10,7 @@ import {
   validateDurationInput, normalizePomodoroSettings, newFocusTimer, pauseOrResume, resetTimer,
   recommendedBreakType, switchTimerMode, applyTimerDurations,
   syncTimer, elapsedSessionSeconds, recordFocusSession, sanitizeActiveTimer,
-  filterFocusHistory, summarizeFocusHistory, formatTime,
+  filterFocusHistory, summarizeFocusHistory,getTaskActualMinutes, formatTime,
 } from "./focus-timer.js";
 const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const KEY='sprout.v1',DEF={
@@ -215,7 +215,20 @@ function noteSummary(task) {
 }
 
 function planSummary(t) {
-  return `${subjectDot(t.s)}<b>${esc(t.t)}</b>${t.done?' ✓ done':''}<br><span class="mut" style="font-size:.875rem">${esc(t.s)} · ${esc(t.m||25)} min · First step: ${esc(t.tiny)}</span>${prioritySummary(t)}${scheduleSummary(t)}${noteSummary(t)}`;
+  const estimated = Number(t.m) || 25;
+  const actual = getTaskActualMinutes(S.focusHistory, t.id);
+  const difference = actual - estimated;
+
+  const timeComparison = actual > 0
+    ? `<br><span class="mut" style="font-size:.875rem">
+        Estimated: ${estimated} min · Actual: ${actual} min ·
+        ${difference > 0 ? `${difference} min over estimate` :
+          difference < 0 ? `${Math.abs(difference)} min under estimate` :
+          'Exactly as estimated'}
+      </span>`
+    : `<br><span class="mut" style="font-size:.875rem">Actual time: Not recorded yet</span>`;
+
+  return `${subjectDot(t.s)}<b>${esc(t.t)}</b>${t.done?' ✓ done':''}<br><span class="mut" style="font-size:.875rem">${esc(t.s)} · ${estimated} min · First step: ${esc(t.tiny)}</span>${timeComparison}${prioritySummary(t)}${scheduleSummary(t)}${noteSummary(t)}`;
 }
 
 function prioritySummary(task, info = deadlineInfo(task, day)) {
@@ -252,8 +265,9 @@ function todayList(plan, limit) {
         ${prioritySummary(t, item)}${scheduleSummary(t)}${noteSummary(t)}</span>
       </label>
       <div class="row"><span class="tag">${low ? 10 : item.minutes} min</span>
-        ${t.done || !key ? '' : move('up', index === 0) + move('down', index === items.length - 1)}
-      </div>
+  ${!t.done ? `<a class="lnk" href="#/focus?task=${encodeURIComponent(t.id)}">Start focus</a>` : ''}
+  ${t.done || !key ? '' : move('up', index === 0) + move('down', index === items.length - 1)}
+</div>
     </li>`;
   };
   const extra = rows.slice(limit);
@@ -634,9 +648,24 @@ const focusCard = (() => {
   const list = Array.isArray(S.focusHistory) ? S.focusHistory : [];
   if (!list.length) return '';
   const stats = summarizeFocusHistory(list, day);
+  const completedEntries = list.filter(entry =>
+  (entry?.status || 'completed') === 'completed'
+);
+const totalEstimated = completedEntries.reduce((sum, entry) =>
+  sum + (Number(entry.plannedMinutes) || 0), 0);
+const difference = stats.totalMinutes - totalEstimated;
   return `<div class="card" style="margin-top:24px" id="insights-focus">
     <h2 style="font-size:1.25rem">Focus sessions</h2>
     <p class="mut">${stats.totalSessions} ${stats.totalSessions === 1 ? 'session' : 'sessions'} completed · ${stats.totalMinutes} total minutes focused (Today: ${stats.todaySessions} · ${stats.todayMinutes} min).</p>
+    <p class="mut">
+  Estimated study time: ${totalEstimated} min ·
+  Actual study time: ${stats.totalMinutes} min ·
+  ${difference > 0
+    ? `${difference} min over estimate`
+    : difference < 0
+      ? `${Math.abs(difference)} min under estimate`
+      : 'Exactly as estimated'}
+</p>
     <ol class="fh-list">${list.slice().reverse().slice(0, 10).map(entry => `<li><b>${entry.durationMinutes}-min focus</b> · <span class="mut">${esc(displaySessionTime(entry.completedAt))}</span></li>`).join('')}</ol>
   </div>`;
 })();
@@ -676,7 +705,16 @@ if(v==='focus'){
       T=restored;
     }else{
       const opts=activePomodoroOptions();
-      T=newFocusTimer(opts.focusMinutes,{...opts,nowMs:Date.now()});
+const params = new URLSearchParams(location.hash.split('?')[1] || '');
+const rawTaskId = params.get('task');
+const taskId = rawTaskId === null ? undefined : Number(rawTaskId);
+const validTaskId = S.tasks.some(task => task.id === taskId) ? taskId : undefined;
+
+T=newFocusTimer(opts.focusMinutes,{
+  ...opts,
+  taskId: validTaskId,
+  nowMs: Date.now()
+});
     }
     persistActiveTimer();
   }

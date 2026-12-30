@@ -6,6 +6,7 @@ import {
   applyTimerDurations,
   filterFocusHistory,
   formatTime,
+  getTaskActualMinutes,
   newFocusTimer,
   normalizePomodoroSettings,
   pauseOrResume,
@@ -251,4 +252,18 @@ describe('focus timer transitions', () => {
     expect(filterFocusHistory(history, { duration: 'long' })).toHaveLength(1);
     expect(filterFocusHistory(history, { status: 'interrupted' })).toHaveLength(1);
   });
+  it('calculates actual completed minutes for a specific task', () => {
+  const history = [
+    { taskId: 101, durationMinutes: 10, status: 'completed' },
+    { taskId: 101, durationMinutes: 15, status: 'completed' },
+    { taskId: 101, durationMinutes: 20, status: 'interrupted' },
+    { taskId: 102, durationMinutes: 30, status: 'completed' },
+  ];
+
+  expect(getTaskActualMinutes(history, 101)).toBe(25);
+  expect(getTaskActualMinutes(history, 102)).toBe(30);
+  expect(getTaskActualMinutes(history, 103)).toBe(0);
+  expect(getTaskActualMinutes(history, '101')).toBe(0);
+  expect(getTaskActualMinutes(null, 101)).toBe(0);
+});
 });
