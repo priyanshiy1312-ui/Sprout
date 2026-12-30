@@ -1,6 +1,5 @@
 import "./style.css";
 import { mountWeek } from './weekly-view.js';
- feature/task-search-filter-sort
 import {
   achievementProgress,
   newlyEarnedBadges,
@@ -26,7 +25,6 @@ import {
   findDuplicateTasks
 } from "./planner.js";
 import { loadState, saveState } from "./storage.js";
- feat/30-cloud-sync
 import { initCloudSync } from "./account.js";
 
 import { createStudyBackup, importStudyBackup } from "./data-backup.js";
@@ -69,7 +67,6 @@ const KEY='sprout.v1',DEF={
   subjectColors:{}
 };
 let S=loadState(localStorage,DEF,KEY);
- feature/task-search-filter-sort
 S.earnedBadges = normalizeEarnedBadges(S.earnedBadges);
 S.workload = normalizeWorkloadState(S.workload);
 S.demoMode = S.demoMode === true;
@@ -1556,7 +1553,6 @@ else if(a==='fresh'){
   save();
   location.hash='#/onboard';
 }
-feature/task-search-filter-sort
 else if(a==='ap'){panel();$('#ap').showModal()}else if(a==='apx')$('#ap').close();else if(a==='apr'){S.set={...DEF.set};save();apply();panel()}
 
 else if (a === 'undo-tog') {
@@ -2151,7 +2147,6 @@ document.addEventListener('keydown',e=>{
     return;
   }
   // Escape leaves the timer, but not while someone is using its settings or history.
- feat/30-cloud-sync
   if(e.key==='Escape'&&T.on&&!$('dialog[open]')&&!e.target.closest?.('.fs-panels'))location.hash='#/today';
 
   if(e.key==='Escape'&&T.on&&!e.target.closest?.('.fs-panels'))location.hash='#/today';
