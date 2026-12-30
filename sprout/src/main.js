@@ -25,10 +25,8 @@ import {
   taskKey,
   findDuplicateTasks
 } from "./planner.js";
-import { loadState, saveState } from "./storage.js";
- feat/30-cloud-sync
+import { getSafeStorage, loadState, saveState } from "./storage.js";
 import { initCloudSync } from "./account.js";
-
 import { createStudyBackup, importStudyBackup } from "./data-backup.js";
 
 import {
@@ -68,8 +66,8 @@ const KEY='sprout.v1',DEF={
   streak:0,
   subjectColors:{}
 };
-let S=loadState(localStorage,DEF,KEY);
- feature/task-search-filter-sort
+const safeStorage = getSafeStorage();
+let S=loadState(safeStorage,DEF,KEY);
 S.earnedBadges = normalizeEarnedBadges(S.earnedBadges);
 S.workload = normalizeWorkloadState(S.workload);
 S.demoMode = S.demoMode === true;
@@ -204,7 +202,7 @@ function save(){
   persist();
 }
 function persist() {
-  if (!saveState(localStorage, S, KEY)) $('#err').hidden = false;
+  if (!saveState(safeStorage, S, KEY)) $('#err').hidden = false;
   cloud.changed();
 }
 const SEED=[['Biology','Summarise Chapter 4','Read just the first page of Chapter 4'],['Maths','Practise 5 integration problems','Solve one worked example'],['History','Outline your essay introduction','Write one opening sentence'],['Physics','Review lab notes','Skim your lab notes once'],['English','Annotate the assigned poem','Underline three lines that stand out'],['Chemistry','Make 20 flashcards','Make 5 flashcards'],['CS','Debug assignment 3','Re-read the error message and note one clue']].map(x=>({s:x[0],t:x[1],tiny:x[2],done:false}));

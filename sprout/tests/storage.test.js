@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadState, saveState, STORAGE_KEY } from '../src/storage.js';
+import { createMemoryStorage, getSafeStorage, loadState, saveState, STORAGE_KEY } from '../src/storage.js';
 
 const defaults = {
   set: { theme: 'auto', size: 16 },
@@ -63,6 +63,46 @@ it('restores valid optional planning data and sanitizes only invalid fields and 
   }
 });
 
+describe('safe storage fallback', () => {
+  it('falls back to in-memory storage when localStorage throws SecurityError', () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('Blocked', 'SecurityError');
+      },
+    });
+    try {
+      const safe = getSafeStorage();
+      expect(saveState(safe, { energy: 'great' })).toBe(true);
+      expect(loadState(safe, { energy: 'okay' })).toEqual({ energy: 'great', set: {} });
+    } finally {
+      if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    }
+  });
+
+  it('returns false from saveState on QuotaExceededError without throwing', () => {
+    const quotaStorage = {
+      setItem() {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      },
+    };
+    expect(saveState(quotaStorage, { energy: 'low' })).toBe(false);
+  });
+
+  it('createMemoryStorage supports getItem, setItem, removeItem, and clear', () => {
+    const mem = createMemoryStorage();
+    expect(mem.getItem('missing')).toBeNull();
+    mem.setItem('k', 'v');
+    expect(mem.getItem('k')).toBe('v');
+    mem.removeItem('k');
+    expect(mem.getItem('k')).toBeNull();
+    mem.setItem('a', '1');
+    mem.clear();
+    expect(mem.getItem('a')).toBeNull();
+  });
+});
+
 it('persists and sanitizes custom Pomodoro settings and focus session history', () => {
   const storage = localStorage;
   const pomodoroDefaults = {
@@ -94,6 +134,46 @@ it('persists and sanitizes custom Pomodoro settings and focus session history', 
   }
 });
 
+describe('safe storage fallback', () => {
+  it('falls back to in-memory storage when localStorage throws SecurityError', () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('Blocked', 'SecurityError');
+      },
+    });
+    try {
+      const safe = getSafeStorage();
+      expect(saveState(safe, { energy: 'great' })).toBe(true);
+      expect(loadState(safe, { energy: 'okay' })).toEqual({ energy: 'great', set: {} });
+    } finally {
+      if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    }
+  });
+
+  it('returns false from saveState on QuotaExceededError without throwing', () => {
+    const quotaStorage = {
+      setItem() {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      },
+    };
+    expect(saveState(quotaStorage, { energy: 'low' })).toBe(false);
+  });
+
+  it('createMemoryStorage supports getItem, setItem, removeItem, and clear', () => {
+    const mem = createMemoryStorage();
+    expect(mem.getItem('missing')).toBeNull();
+    mem.setItem('k', 'v');
+    expect(mem.getItem('k')).toBe('v');
+    mem.removeItem('k');
+    expect(mem.getItem('k')).toBeNull();
+    mem.setItem('a', '1');
+    mem.clear();
+    expect(mem.getItem('a')).toBeNull();
+  });
+});
+
 it('persists valid activeTimer and discards corrupted activeTimer state', () => {
   const storage = localStorage;
   const timerDefaults = { ...defaults, activeTimer: null };
@@ -112,4 +192,44 @@ it('persists valid activeTimer and discards corrupted activeTimer state', () => 
   } finally {
     storage.removeItem(STORAGE_KEY);
   }
+});
+
+describe('safe storage fallback', () => {
+  it('falls back to in-memory storage when localStorage throws SecurityError', () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('Blocked', 'SecurityError');
+      },
+    });
+    try {
+      const safe = getSafeStorage();
+      expect(saveState(safe, { energy: 'great' })).toBe(true);
+      expect(loadState(safe, { energy: 'okay' })).toEqual({ energy: 'great', set: {} });
+    } finally {
+      if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    }
+  });
+
+  it('returns false from saveState on QuotaExceededError without throwing', () => {
+    const quotaStorage = {
+      setItem() {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      },
+    };
+    expect(saveState(quotaStorage, { energy: 'low' })).toBe(false);
+  });
+
+  it('createMemoryStorage supports getItem, setItem, removeItem, and clear', () => {
+    const mem = createMemoryStorage();
+    expect(mem.getItem('missing')).toBeNull();
+    mem.setItem('k', 'v');
+    expect(mem.getItem('k')).toBe('v');
+    mem.removeItem('k');
+    expect(mem.getItem('k')).toBeNull();
+    mem.setItem('a', '1');
+    mem.clear();
+    expect(mem.getItem('a')).toBeNull();
+  });
 });
