@@ -1,4 +1,5 @@
 import "./style.css";
+import { quoteForToday } from "./quotes.js";
 import { mountWeek } from './weekly-view.js';
 import { recommendations, moveRecommendation, taskPriority, deadlineInfo } from './prioritization.js';
 import { taskDeadline, scheduleTask, removeSchedule, localDateKey, rollover, isDue, occurrenceKey, completeOccurrence, undoCompletion } from './recurrence.js';
@@ -890,7 +891,7 @@ const suggestions = studyRecommendations(plan.rows.map(row => row.task), S.compl
   visible: plan.rows.slice(0, a.length), manual: Boolean(plan.order), energy: e, expanded, now: new Date(),
 });
 const list=a.length?todayList(plan,a.length):`<div class="card" style="text-align:center"><div aria-hidden="true" style="font-size:3rem">🪴</div><h2>Nothing planned yet</h2><p class="mut">Add your first task, or load sample tasks to explore.</p><a class="b" href="#/plan">Add my tasks</a> <button class="b o" data-a="demo">Load demo tasks</button></div>`;
-return `<div class="${e==='low'?'low':''}"><div class="row" style="justify-content:space-between"><div><h1>${S.name?'Hi '+esc(S.name)+'. ':''}${E.t==='Low'?'A gentle day':E.t==='Okay'?'A steady day':'A big day'}</h1><p class="mut" style="font-size:1.25rem">${E.msg}</p></div><a class="b o" href="#/checkin">Change energy</a></div>
+return `<div class="${e==='low'?'low':''}"><div class="row" style="justify-content:space-between"><div><h1>${S.name?'Hi '+esc(S.name)+'. ':''}${E.t==='Low'?'A gentle day':E.t==='Okay'?'A steady day':'A big day'}</h1><p class="mut" style="font-size:1.25rem">${E.msg}</p><p class="mut" aria-label="Daily motivational quote" style="font-size:1.1rem">💬 ${quoteForToday(e)}</p></div><a class="b o" href="#/checkin">Change energy</a></div>
 <div class="grid g2" style="margin-top:16px"><div><div class="row" style="margin-bottom:12px;justify-content:space-between"><h2 style="margin:0;font-size:1.25rem">${e==='low'?'Your tiny steps':'Today’s tasks'}</h2><span aria-hidden="true" class="mut">${dn} of ${a.length} done</span></div><div class="prog" role="progressbar" aria-label="Tasks done" aria-valuemin="0" aria-valuemax="${a.length}" aria-valuenow="${dn}" style="margin-bottom:20px"><i style="width:${a.length?dn/a.length*100:0}%"></i></div>${list}
 ${a.length&&dn===a.length?'<div class="card" style="margin-top:20px"><h3>Today’s goal complete 🌸</h3><p class="mut" style="margin:0">Your plant is in full bloom. Rest well.</p></div>':''}
 fix/9-keyboard-screen-reader
