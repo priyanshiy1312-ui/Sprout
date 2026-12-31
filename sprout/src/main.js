@@ -29,7 +29,7 @@ import { loadState, saveState } from "./storage.js";
  feat/30-cloud-sync
 import { initCloudSync } from "./account.js";
 
-import { createStudyBackup, importStudyBackup } from "./data-backup.js";
+import { createStudyBackup, historyCsv, importStudyBackup } from "./data-backup.js";
 
 import {
   DEFAULT_POMODORO, MIN_DURATION, MAX_FOCUS_MINUTES, MAX_BREAK_MINUTES,
@@ -74,7 +74,7 @@ let S=loadState(localStorage,DEF,KEY);
 S.earnedBadges = normalizeEarnedBadges(S.earnedBadges);
 S.workload = normalizeWorkloadState(S.workload);
 S.demoMode = S.demoMode === true;
-let taskFilters = {
+const defaultFilters = {
   search: '',
   subject: 'all',
   status: 'all',
@@ -82,6 +82,8 @@ let taskFilters = {
   sortDuration: 'default',
   sortPriority: 'default'
 };
+
+let taskFilters = structuredClone(defaultFilters);
 
 const tidyState = () => {
   S.earnedBadges = normalizeEarnedBadges(S.earnedBadges);
@@ -1367,9 +1369,10 @@ ${subjectColorPanel()}
 ${completionLog()}
 <section class="card" style="margin-top:24px" aria-labelledby="backup-title">
   <h2 id="backup-title" style="font-size:1.25rem;margin-top:0">Backup &amp; restore</h2>
-  <p class="mut" style="margin:0 0 12px">Export a JSON backup of your study data, or restore a validated backup without overwriting existing data on errors.</p>
+  <p class="mut" style="margin:0 0 12px">Export a JSON backup or CSV history. Restoring JSON replaces local data and settings after confirmation.</p>
   <div class="row" style="gap:12px;align-items:center;flex-wrap:wrap">
     <button class="b o" type="button" id="export-backup" data-a="export-backup">Export backup (JSON)</button>
+    <button class="b o" type="button" data-a="export-history">Export task history (CSV)</button>
     <label class="b o" for="import-backup-file" style="cursor:pointer">Import backup (JSON)</label>
     <input id="import-backup-file" type="file" accept=".json,application/json" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)" />
   </div>
@@ -1560,14 +1563,7 @@ function showUndoToast(task, occurrence) {
 
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,v=b.dataset.v;
 if (a === 'clear-task-filters') {
-  taskFilters = {
-    search: '',
-    subject: 'all',
-    status: 'all',
-    priorities: ['low', 'medium', 'high'],
-    sortDuration: 'default',
-    sortPriority: 'default'
-  };
+  taskFilters = structuredClone(defaultFilters);
 
   draw();
   return;
@@ -1806,20 +1802,22 @@ else if(a==='wl-restore'){
   focusFirst('#workload-title', '#main');
   say('Dismissed workload suggestions restored');
 }
-else if(a==='export-backup'){
-  const backup = createStudyBackup(S);
-  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+else if(a==='export-backup' || a==='export-history'){
+  const csv = a === 'export-history';
+  const content = csv ? historyCsv(S) : JSON.stringify(createStudyBackup(S), null, 2);
+  const blob = new Blob([content], { type: csv ? 'text/csv;charset=utf-8' : 'application/json' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `sprout-backup-${localDateKey()}.json`;
+  const date = localDateKey(new Date());
+  link.download = csv ? `sprout-task-history-${date}.csv` : `sprout-backup-${date}.json`;
   document.body.appendChild(link);
   link.click();
   link.remove();
-  URL.revokeObjectURL(url);
-  const fb = $('#backup-feedback');
-  if (fb) fb.innerHTML = '<p role="status" class="mut" style="margin:0">Backup downloaded.</p>';
-  say('Study backup downloaded');
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const message = csv ? 'Task history downloaded.' : 'Study backup downloaded.';
+  $('#backup-feedback').textContent = message;
+  say(message);
 }
 else if(a==='br-dismiss'){
   S.breakReminder=dismissReminder(S.breakReminder);
@@ -2236,7 +2234,21 @@ document.addEventListener('change', e => {
     input.value = '';
     if (!file) return;
     file.text().then(raw => {
-      const result = importStudyBackup(localStorage, raw, DEF, KEY);
+      if (!input.isConnected) return;
+      const result = importStudyBackup(localStorage, raw, DEF, KEY, data =>
+        confirm('Replace all study data and preferences on this device with ' + data.tasks.length +
+          ' tasks and ' + data.focusHistory.length + ' focus sessions? This cannot be undone.'));
+      if (result.cancelled) {
+        const message = 'Import cancelled. Existing data unchanged.';
+        $('#backup-feedback').textContent = message;
+        say(message);
+        return;
+      }
+      if (result.uncertain) {
+        $('#backup-feedback').textContent = result.errors[0];
+        say(result.errors[0]);
+        return;
+      }
       if (!result.ok) {
         const fb = $('#backup-feedback');
         if (fb) {
@@ -2246,6 +2258,9 @@ document.addEventListener('change', e => {
         return;
       }
       S = result.data;
+      S.tasks = S.tasks.map(task => rollover(task, day));
+      taskFilters = structuredClone(defaultFilters);
+      hideUndoToast();
       apply();
       draw(true);
       const fb = $('#backup-feedback');

@@ -30,6 +30,14 @@ _Add your screenshots to a `docs/` folder with these file names._
 - **Design decisions page** for judges
 - Empty, loading and storage-error states
 
+## Back up and restore
+
+Open **My tasks > Backup & restore** to download a private JSON copy of your tasks, progress, weekly plan and settings. Keep it somewhere safe before clearing browser data. Running timers are excluded.
+
+Choose a Sprout JSON backup (up to 2 MB) to restore it on this device. Check the counts before confirming. Import replaces your data instead of merging it. Cancel to keep your current data.
+
+**Export task history (CSV)** downloads recorded completions for a spreadsheet. Older activity may be unavailable, and missing titles or dates stay blank. Only JSON can be restored.
+
 ## Accessibility
 Semantic HTML, skip link, visible focus rings, full keyboard navigation, aria-live announcements for timer and task updates, 44px+ touch targets, never relies on colour alone, respects `prefers-reduced-motion` and `prefers-color-scheme`.
 

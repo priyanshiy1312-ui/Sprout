@@ -3,10 +3,10 @@ import {
   BACKUP_FORMAT,
   BACKUP_VERSION,
   createStudyBackup,
-  importStudyBackup,
+  importStudyBackup, historyCsv,
   validateStudyBackup,
 } from '../src/data-backup.js';
-import { STORAGE_KEY } from '../src/storage.js';
+import { loadState, STORAGE_KEY } from '../src/storage.js';
 
 const defaults = {
   set: { dys: 0, size: 16, hc: 0, rm: 0, calm: 0, theme: 'auto' },
@@ -134,10 +134,84 @@ describe('study data backup export & import validation (#48)', () => {
   it('returns an error when storage write fails without throwing', () => {
     const backup = createStudyBackup(sampleState());
     const broken = {
+      getItem: () => null,
       setItem: vi.fn(() => { throw new Error('QuotaExceededError'); }),
     };
     const res = importStudyBackup(broken, JSON.stringify(backup), defaults);
     expect(res.ok).toBe(false);
     expect(res.errors[0]).toMatch(/storage is unavailable or full/i);
+  });
+
+  const day = '2026-12-28';
+  const repeat = { key: '101:' + day, taskId: 101, title: 'Review', subject: 'Algorithms', scheduledFor: day, completedOn: day };
+  const activity = { id: repeat.key, subject: repeat.subject, at: day + 'T11:00:00.000Z', hour: 11 };
+
+  it('restores planning, recurring history, focus and preferences through storage', () => {
+    const state = {
+      ...sampleState(), energyDate: day, energyCheckins: [{ k: day, e: 'okay' }],
+      tasks: [{ ...sampleState().tasks[0], done: true, recurrence: { frequency: 'daily', start: day },
+        scheduledFor: day, completedOn: day, nextScheduledFor: '2026-12-29', notes: 'Notes' }],
+      recommendationOrder: [repeat.key], breakReminder: { after: 35, sessionId: 'temporary' },
+      weekly: { week: day, availability: Array(7).fill(45), pins: [{ key: 'occ:' + repeat.key, date: day }],
+        energyPreferences: Array(7).fill('auto'), subjectPriorities: [['Algorithms', 'high']],
+        excluded: [], plannedKeys: ['occ:' + repeat.key] },
+      completionHistory: [activity], occurrenceHistory: [repeat], earnedBadges: ['weekly-goal-achieved'],
+      focusHistory: [{ id: 'f', date: day, completedAt: activity.at, mode: 'focus', durationMinutes: 25 }],
+      apiKey: 'private',
+    };
+    const raw = JSON.stringify(createStudyBackup(state));
+    expect(raw).not.toMatch(/private|temporary/);
+    expect(importStudyBackup(localStorage, raw, defaults).ok).toBe(true);
+    const restored = loadState(localStorage, defaults);
+    for (const key of ['tasks', 'weekly', 'energyDate', 'energyCheckins', 'recommendationOrder',
+      'completionHistory', 'occurrenceHistory', 'focusHistory', 'earnedBadges', 'set']) {
+      expect(restored[key], key).toMatchObject(state[key]);
+    }
+    expect(restored.breakReminder).toEqual({ after: 35 });
+  });
+
+  it('escapes spreadsheet cells, deduplicates occurrences and keeps missing facts blank', () => {
+    const csv = historyCsv({
+      tasks: [{ id: 2, t: '  =1,"x"\nnext' }],
+      completionHistory: [activity, { ...activity, id: '2' }, { ...activity, id: '9', subject: '\t@cmd' }],
+      occurrenceHistory: [repeat, repeat, { ...repeat, key: '101:2026-12-27', scheduledFor: '2026-12-27' }],
+    });
+    expect(csv).toContain("\"'  =1,\"\"x\"\"\nnext\"");
+    expect(csv).toContain("\"9\",\"\",\"'\t@cmd\"");
+    expect(csv.match(/"Review"/g)).toHaveLength(2);
+    expect(csv).toContain('"2026-12-27","2026-12-28",""');
+    expect(csv).toContain(activity.at);
+  });
+
+  it('round trips demo tasks with no explicit duration', () => {
+    const state = sampleState();
+    delete state.tasks[0].m;
+    expect(validateStudyBackup(createStudyBackup(state)).ok).toBe(true);
+  });
+
+  it.each([
+    { weekly: { week: day, availability: [20] } },
+    { energyCheckins: [{ k: '2026-02-30', e: 'okay' }] },
+    { occurrenceHistory: [repeat, repeat] },
+    { completionHistory: [null] },
+    { focusHistory: [{}] },
+    { tasks: [...sampleState().tasks, ...sampleState().tasks] },
+    { hist: [{ d: '<img>', e: 'Great', n: 2 }] },
+  ])('rejects malformed study records before confirmation %#', change => {
+    const backup = createStudyBackup(sampleState());
+    Object.assign(backup.data, change);
+    const confirm = vi.fn();
+    const result = importStudyBackup(localStorage, backup, defaults, STORAGE_KEY, confirm);
+    expect(result.ok).toBe(false);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
+
+  it('rolls back an unverifiable write', () => {
+    let value = 'original';
+    const storage = { getItem: () => value === 'original' ? value : 'wrong',
+      setItem: (_, next) => { value = next; } };
+    expect(importStudyBackup(storage, createStudyBackup(sampleState()), defaults).ok).toBe(false);
+    expect(value).toBe('original');
   });
 });

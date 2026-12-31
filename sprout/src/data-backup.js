@@ -1,3 +1,5 @@
+import { calendar, occurrenceKey } from './recurrence.js';
+import { normalizeReminder } from './break-reminder.js';
 import { STORAGE_KEY, saveState } from './storage.js';
 import { normalizeEarnedBadges } from './achievements.js';
 import { normalizePomodoroSettings, sanitizeFocusHistory } from './focus-timer.js';
@@ -15,7 +17,6 @@ const ALLOWED_THEMES = new Set(['auto', 'light', 'dark']);
 const ALLOWED_PRIORITIES = new Set(['low', 'medium', 'high']);
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
-const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -64,6 +65,8 @@ function validateTask(task, index, errors) {
   if (task.tiny !== undefined && typeof task.tiny !== 'string') {
     errors.push(`${prefix}.tiny must be a string when provided.`);
   }
+  if (task.recurrence != null && !occurrenceKey(task)) errors.push(prefix + ' has an invalid schedule.');
+  if (task.notes !== undefined && typeof task.notes !== 'string') errors.push(prefix + '.notes must be text.');
   if (task.note !== undefined && typeof task.note !== 'string') {
     errors.push(`${prefix}.note must be a string when provided.`);
   }
@@ -71,15 +74,15 @@ function validateTask(task, index, errors) {
     errors.push(`${prefix}.priority must be one of: low, medium, high.`);
   }
   if (task.deadline !== undefined && task.deadline !== null &&
-      (typeof task.deadline !== 'string' || !DATE_KEY.test(task.deadline))) {
+      (typeof task.deadline !== 'string' || !calendar(task.deadline))) {
     errors.push(`${prefix}.deadline must be a YYYY-MM-DD date string or null.`);
   }
   if (task.scheduledFor !== undefined && task.scheduledFor !== null &&
-      (typeof task.scheduledFor !== 'string' || !DATE_KEY.test(task.scheduledFor))) {
+      (typeof task.scheduledFor !== 'string' || !calendar(task.scheduledFor))) {
     errors.push(`${prefix}.scheduledFor must be a YYYY-MM-DD date string or null.`);
   }
   if (task.completedOn !== undefined && task.completedOn !== null &&
-      (typeof task.completedOn !== 'string' || !DATE_KEY.test(task.completedOn))) {
+      (typeof task.completedOn !== 'string' || !calendar(task.completedOn))) {
     errors.push(`${prefix}.completedOn must be a YYYY-MM-DD date string or null.`);
   }
 }
@@ -90,11 +93,11 @@ function validateHistoryRow(row, index, errors) {
     errors.push(`${prefix} must be an object.`);
     return;
   }
-  if (typeof row.e !== 'string' || !row.e.trim()) {
-    errors.push(`${prefix}.e must be a non-empty string.`);
+  if (!['Low', 'Okay', 'Great'].includes(row.e)) {
+    errors.push(`${prefix}.e must be Low, Okay or Great.`);
   }
-  if (typeof row.d !== 'string' || !row.d.trim()) {
-    errors.push(`${prefix}.d must be a non-empty string.`);
+  if (!['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].includes(row.d)) {
+    errors.push(`${prefix}.d must be a weekday abbreviation.`);
   }
   if (typeof row.n !== 'number' || !Number.isFinite(row.n) || row.n < 0) {
     errors.push(`${prefix}.n must be a non-negative finite number.`);
@@ -120,13 +123,70 @@ function validateSettings(settings, errors) {
   }
 }
 
+// These fields are absent from older version 1 backups. Keep live timer state local.
+function planningData(state) {
+  return {
+    energyDate: state.energyDate ?? null,
+    energyCheckins: structuredClone(state.energyCheckins ?? []),
+    recommendationOrder: structuredClone(state.recommendationOrder ?? null),
+    weekly: structuredClone(state.weekly ?? null),
+    breakReminder: { after: normalizeReminder(state.breakReminder).after },
+  };
+}
+
+function validWeek(week) {
+  const seven = (values, valid) => Array.isArray(values) && values.length === 7 && values.every(valid);
+  return isPlainObject(week) && calendar(week.week) &&
+    seven(week.availability, n => Number.isInteger(n) && n >= 0 && n <= 1440) &&
+    (!('energyPreferences' in week) || seven(week.energyPreferences, e => e === 'auto' || ALLOWED_ENERGIES.has(e))) &&
+    (!('subjectPriorities' in week) || (Array.isArray(week.subjectPriorities) && week.subjectPriorities.every(pair =>
+      Array.isArray(pair) && pair.length === 2 && typeof pair[0] === 'string' && ALLOWED_PRIORITIES.has(pair[1])))) &&
+    (!('pins' in week) || (Array.isArray(week.pins) && week.pins.every(p => typeof p?.key === 'string' && calendar(p.date)))) &&
+    ['excluded', 'plannedKeys'].every(k => !(k in week) || stringList(week[k]));
+}
+
+const stringList = list => Array.isArray(list) && list.every(key => typeof key === 'string');
+
+function validateProgress(data, errors) {
+  if (data.weekly != null && !validWeek(data.weekly)) errors.push('Invalid weekly plan.');
+  if (data.energyDate != null && !calendar(data.energyDate)) errors.push('Invalid energy date.');
+  if (data.energyCheckins !== undefined && !(Array.isArray(data.energyCheckins) &&
+      data.energyCheckins.every(r => calendar(r?.k) && ALLOWED_ENERGIES.has(r.e)))) errors.push('Invalid energy check-ins.');
+  if (data.recommendationOrder != null && !stringList(data.recommendationOrder)) errors.push('Invalid task order.');
+  if (data.breakReminder !== undefined && (!isPlainObject(data.breakReminder) ||
+      data.breakReminder.after !== normalizeReminder(data.breakReminder).after)) errors.push('Invalid break reminder.');
+
+  if (Array.isArray(data.tasks) && new Set(data.tasks.map(t => String(t?.id))).size !== data.tasks.length) {
+    errors.push('Task IDs must be unique.');
+  }
+  if (Array.isArray(data.completionHistory) && data.completionHistory.some(r =>
+    typeof r?.id !== 'string' || !r.id || typeof r.subject !== 'string' ||
+    typeof r.at !== 'string' || !calendar(r.at.slice(0, 10)) || !Number.isFinite(Date.parse(r.at)))) {
+    errors.push('Invalid completion history.');
+  }
+  if (Array.isArray(data.occurrenceHistory)) {
+    const keys = new Set();
+    for (const r of data.occurrenceHistory) {
+      if (!Number.isSafeInteger(r?.taskId) || !calendar(r.scheduledFor) || !calendar(r.completedOn) ||
+          r.completedOn < r.scheduledFor || typeof r.title !== 'string' || typeof r.subject !== 'string' ||
+          r.key !== r.taskId + ':' + r.scheduledFor || keys.has(r.key)) {
+        errors.push('Invalid or duplicate recurring completion.');
+        break;
+      }
+      keys.add(r.key);
+    }
+  }
+}
+
 export function createStudyBackup(state, now = new Date()) {
   const data = {
+    ...planningData(state ?? {}),
     name: typeof state?.name === 'string' ? state.name : '',
     subs: Array.isArray(state?.subs) ? [...state.subs] : [],
     time: ALLOWED_TIMES.has(state?.time) ? state.time : 'Morning',
     energy: ALLOWED_ENERGIES.has(state?.energy) ? state.energy : null,
-    tasks: Array.isArray(state?.tasks) ? structuredClone(state.tasks) : [],
+    // Demo tasks use the same implicit 25 minutes as My tasks.
+    tasks: Array.isArray(state?.tasks) ? structuredClone(state.tasks.map(t => ({ m: 25, ...t }))) : [],
     hist: Array.isArray(state?.hist) ? structuredClone(state.hist) : [],
     completionHistory: Array.isArray(state?.completionHistory) ? structuredClone(state.completionHistory) : [],
     occurrenceHistory: Array.isArray(state?.occurrenceHistory) ? structuredClone(state.occurrenceHistory) : [],
@@ -251,6 +311,7 @@ export function validateStudyBackup(rawInput, defaults = {}) {
     }
   }
 
+  validateProgress(data, errors);
   if ('completionHistory' in data && !Array.isArray(data.completionHistory)) {
     errors.push('completionHistory must be an array when provided.');
   }
@@ -293,6 +354,10 @@ export function validateStudyBackup(rawInput, defaults = {}) {
     }
   }
 
+  const focusHistory = sanitizeFocusHistory(data.focusHistory);
+  if (Array.isArray(data.focusHistory) && (focusHistory.length !== data.focusHistory.length ||
+      focusHistory.some(r => !calendar(r.date)))) errors.push('Invalid focus history.');
+
   if (errors.length > 0) {
     return { ok: false, errors };
   }
@@ -300,6 +365,7 @@ export function validateStudyBackup(rawInput, defaults = {}) {
   const base = structuredClone(isPlainObject(defaults) ? defaults : {});
   const nextState = {
     ...base,
+    ...planningData(data),
     name: data.name,
     subs: [...data.subs],
     time: data.time,
@@ -312,7 +378,7 @@ export function validateStudyBackup(rawInput, defaults = {}) {
     occurrenceHistory: Array.isArray(data.occurrenceHistory)
       ? structuredClone(data.occurrenceHistory)
       : (base.occurrenceHistory ?? []),
-    focusHistory: sanitizeFocusHistory(data.focusHistory),
+    focusHistory,
     earnedBadges: normalizeEarnedBadges(data.earnedBadges),
     demoMode: data.demoMode === true,
     streak: Number.isSafeInteger(data.streak) && data.streak >= 0 ? data.streak : 0,
@@ -334,17 +400,55 @@ export function validateStudyBackup(rawInput, defaults = {}) {
  * Validates and imports a JSON backup into `storage`. Existing data in `storage`
  * is never modified when validation fails.
  */
-export function importStudyBackup(storage, rawInput, defaults = {}, key = STORAGE_KEY) {
+export function importStudyBackup(storage, rawInput, defaults = {}, key = STORAGE_KEY, confirmReplace) {
   const result = validateStudyBackup(rawInput, defaults);
   if (!result.ok) {
     return result;
   }
-  const saved = saveState(storage, result.data, key);
-  if (!saved) {
-    return {
-      ok: false,
-      errors: ['Could not save imported backup because browser storage is unavailable or full.'],
-    };
+  if (confirmReplace && !confirmReplace(result.data)) return { ok: false, cancelled: true };
+  const failed = { ok: false, errors: ['Could not save imported backup because browser storage is unavailable or full.'] };
+  let previous;
+  try {
+    previous = storage.getItem(key);
+  } catch {
+    return failed;
   }
-  return result;
+  if (!saveState(storage, result.data, key)) return failed;
+  try {
+    if (storage.getItem(key) === JSON.stringify(result.data)) return result;
+  } catch {
+    // Restore the previous snapshot if the new write cannot be verified.
+  }
+  try {
+    if (previous === null) storage.removeItem(key);
+    else storage.setItem(key, previous);
+  } catch {
+    return { ok: false, errors: ['Could not verify or recover browser storage.'], uncertain: true };
+  }
+  return failed;
+}
+
+function csvCell(value) {
+  let content = String(value ?? '');
+  if (/^\s*[=+\-@]|^[\t\r\n]/.test(content)) content = "'" + content;
+  return '"' + content.replaceAll('"', '""') + '"';
+}
+
+export function historyCsv(state) {
+  const rows = [['Task ID', 'Title', 'Subject', 'Recurring', 'Scheduled date', 'Completed date', 'Completed timestamp']];
+  const titles = new Map(state.tasks.map(t => [String(t.id), t.t]));
+  const activity = new Map(state.completionHistory.map(r => [String(r.id), r]));
+  // Prefer the historical title and local dates over today's mutable task.
+  const occurrences = new Map(state.occurrenceHistory.map(r => [r.key, r]));
+  for (const r of occurrences.values()) {
+    rows.push([r.taskId, r.title, r.subject, 'Yes', r.scheduledFor, r.completedOn, activity.get(r.key)?.at]);
+    activity.delete(r.key);
+  }
+  for (const r of activity.values()) {
+    const parts = /^(-?\d+):(\d{4}-\d{2}-\d{2})$/.exec(r.id);
+    const id = parts ? parts[1] : String(r.id);
+    const scheduled = parts?.[2];
+    rows.push([id, titles.get(id), r.subject, scheduled ? 'Yes' : 'No', scheduled, '', r.at]);
+  }
+  return rows.map(row => row.map(csvCell).join(',')).join('\r\n');
 }
