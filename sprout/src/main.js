@@ -24,10 +24,7 @@ import {
   taskKey,
   findDuplicateTasks
 } from "./planner.js";
- fix-localstorage-errors
 import { getBrowserStorage, loadState, saveState } from "./storage.js";
-
-import { loadState, saveState } from "./storage.js";
 
 import { initCloudSync } from "./account.js";
 
@@ -71,7 +68,6 @@ const KEY='sprout.v1',DEF={
   streak:0,
   subjectColors:{}
 };
- fix-localstorage-errors
 const storage = getBrowserStorage();
 let S = loadState(storage, DEF, KEY, (reason) => {
   const error = $('#err');
@@ -80,8 +76,6 @@ let S = loadState(storage, DEF, KEY, (reason) => {
     : 'Browser storage is unavailable. Your plan still works for this visit.';
   error.hidden = false;
 });
-
-let S=loadState(localStorage,DEF,KEY);
 
 S.earnedBadges = normalizeEarnedBadges(S.earnedBadges);
 S.workload = normalizeWorkloadState(S.workload);
@@ -1603,9 +1597,8 @@ else if(a==='fresh'){
   save();
   location.hash='#/onboard';
 }
- fix-localstorage-errors
 
-else if(a==='ap'){panel();$('#ap').showModal()}else if(a==='apx')$('#ap').close();else if(a==='apr'){S.set={...DEF.set};save();apply();panel()}
+else if(a==='ap'){panel();openDialog($('#ap'))}else if(a==='apx')$('#ap').close();else if(a==='apr'){S.set={...DEF.set};save();apply();panel()}
 
 
 else if (a === 'undo-tog') {
