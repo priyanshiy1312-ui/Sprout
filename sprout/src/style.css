@@ -4743,7 +4743,6 @@ code{background:var(--sage);padding:1px 6px;border-radius:6px}
 .subj-bar{grid-column:1/-1;height:10px;background:var(--sage);border-radius:5px;overflow:hidden}
 .subj-bar span{display:block;height:100%}
 
- feature/study-pattern-prediction
 
 /* Personalized study patterns — Issue #33 */
 
@@ -4876,6 +4875,8 @@ code{background:var(--sage);padding:1px 6px;border-radius:6px}
   .sp-energy,
   .sp-panel {
     padding: 12px;
+  }
+}
 
 /* ==========================================
    MOBILE RESPONSIVENESS ENHANCEMENTS (#49)
