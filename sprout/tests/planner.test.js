@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { deleteTask, moveTask, parseTasks, plantStage, toggleTask, visibleTasks } from '../src/planner.js';
-
+import {
+  deleteTask,
+  findDuplicateTasks,
+  filterAndSortTasks,
+  moveTask,
+  parseTasks,
+  plantStage,
+  taskKey,
+  toggleTask,
+  visibleTasks
+} from '../src/planner.js';
 const tasks = Array.from({ length: 6 }, (_, index) => ({
   id: index + 1, s: 'Maths', t: 'Task ' + (index + 1),
   tiny: 'Step ' + (index + 1), done: false,
@@ -47,4 +56,124 @@ describe('task management and energy adaptation', () => {
     expect(visibleTasks(tasks, null)).toHaveLength(6);
     expect(visibleTasks(tasks, 'low').map(task => task.tiny)).toEqual(['Step 1', 'Step 2']);
   });
+
+  it('detects duplicate tasks by normalized title and subject, including within a batch', () => {
+    const existing = [
+      { id: 1, s: 'Maths', t: 'Integrals' },
+      { id: 2, s: 'Physics', t: 'Integrals' },
+      { id: 3, s: 'General', t: 'Read chapter' },
+    ];
+    expect(findDuplicateTasks(existing, [{ s: ' maths ', t: '  Integrals ' }])).toHaveLength(1);
+    expect(findDuplicateTasks(existing, [{ s: '', t: 'read   chapter' }])).toHaveLength(1);
+    expect(findDuplicateTasks(existing, [{ s: 'History', t: 'Integrals' }])).toEqual([]);
+    expect(findDuplicateTasks([], [
+      { id: 4, s: 'Maths', t: 'Vectors' },
+      { id: 5, s: 'maths', t: 'vectors' },
+    ])).toEqual([{ id: 5, s: 'maths', t: 'vectors' }]);
+    expect(findDuplicateTasks(existing, [{ s: 'Maths', t: 'Integrals' }], 1)).toEqual([]);
+    expect(taskKey({ s: '  General  ', t: ' Read  chapter ' })).toBe(taskKey({ t: 'read chapter' }));
+  });
+});
+
+describe('task search, filtering and sorting', () => {
+  const sampleTasks = [
+    { id: 1, s: 'Maths', t: 'Integration', m: 30, priority: 'high', done: false },
+    { id: 2, s: 'Biology', t: 'Cell Structure', m: 15, priority: 'low', done: true },
+    { id: 3, s: 'Maths', t: 'Algebra', m: 10, priority: 'medium', done: false },
+    { id: 4, s: 'Physics', t: 'Mechanics', m: 45, priority: 'high', done: true },
+    { id: 5, s: 'Biology', t: 'Genetics', m: 20, priority: 'medium', done: false },
+  ];
+
+  it('searches task titles without case sensitivity', () => {
+    expect(
+      filterAndSortTasks(sampleTasks, { search: 'CELL' }).map(t => t.id)
+    ).toEqual([2]);
+  });
+
+  it('filters tasks by subject', () => {
+    expect(
+      filterAndSortTasks(sampleTasks, { subject: 'Maths' }).map(t => t.id)
+    ).toEqual([1, 3]);
+  });
+
+  it('filters completed and pending tasks', () => {
+    expect(
+      filterAndSortTasks(sampleTasks, { status: 'completed' }).map(t => t.id)
+    ).toEqual([2, 4]);
+
+    expect(
+      filterAndSortTasks(sampleTasks, { status: 'pending' }).map(t => t.id)
+    ).toEqual([1, 3, 5]);
+  });
+
+  it('combines search, subject and completion filters', () => {
+    expect(
+      filterAndSortTasks(sampleTasks, {
+        search: 'gen',
+        subject: 'Biology',
+        status: 'pending',
+      }).map(t => t.id)
+    ).toEqual([5]);
+  });
+
+  it('sorts by duration in ascending and descending order', () => {
+    expect(
+      filterAndSortTasks(sampleTasks, { sortDuration: 'asc' })
+        .map(t => t.id)
+    ).toEqual([3, 2, 5, 1, 4]);
+
+    expect(
+      filterAndSortTasks(sampleTasks, { sortDuration: 'desc' })
+        .map(t => t.id)
+    ).toEqual([4, 1, 5, 2, 3]);
+  });
+
+  it('sorts by priority in both directions', () => {
+    expect(
+      filterAndSortTasks(sampleTasks, { sortPriority: 'asc' })
+        .map(t => t.id)
+    ).toEqual([1, 4, 3, 5, 2]);
+
+    expect(
+      filterAndSortTasks(sampleTasks, { sortPriority: 'desc' })
+        .map(t => t.id)
+    ).toEqual([2, 3, 5, 1, 4]);
+  });
+
+  it('preserves original tasks and restores default order', () => {
+    const originalIds = sampleTasks.map(t => t.id);
+
+    const sorted = filterAndSortTasks(sampleTasks, {
+      sortDuration: 'asc',
+    });
+
+    expect(sorted.map(t => t.id)).not.toEqual(originalIds);
+    expect(sampleTasks.map(t => t.id)).toEqual(originalIds);
+
+    expect(
+      filterAndSortTasks(sampleTasks, { sortDuration: 'default' }).map(t => t.id)
+    ).toEqual(originalIds);
+  });
+
+  it('supports duration and priority sorting independently', () => {
+  const durationSorted = filterAndSortTasks(sampleTasks, {
+    sortDuration: 'asc',
+  });
+
+  const prioritySorted = filterAndSortTasks(sampleTasks, {
+    sortPriority: 'asc',
+  });
+
+  expect(durationSorted.map(t => t.id)).toEqual([3, 2, 5, 1, 4]);
+  expect(prioritySorted.map(t => t.id)).toEqual([1, 4, 3, 5, 2]);
+});
+
+it('combines priority and duration sorting', () => {
+  expect(
+    filterAndSortTasks(sampleTasks, {
+      sortPriority: 'asc',
+      sortDuration: 'asc',
+    }).map(t => t.id)
+  ).toEqual([1, 4, 3, 5, 2]);
+});
 });

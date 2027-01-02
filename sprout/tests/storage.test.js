@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadState, saveState, STORAGE_KEY } from '../src/storage.js';
-
+import { getStorageError, loadState, saveState, STORAGE_KEY } from '../src/storage.js';
 const defaults = {
   set: { theme: 'auto', size: 16 },
   energy: null, tasks: [],
@@ -8,6 +7,26 @@ const defaults = {
 
 describe('localStorage persistence', () => {
   beforeEach(() => localStorage.clear());
+
+  it('classifies storage quota and access errors', () => {
+  expect(getStorageError({ name: 'QuotaExceededError' })).toBe('quota');
+  expect(getStorageError({ code: 22 })).toBe('quota');
+  expect(getStorageError({ name: 'SecurityError' })).toBe('unavailable');
+  expect(getStorageError(new Error('unknown'))).toBe('unknown');
+ });
+
+ it('reports quota errors when saving fails', () => {
+  const onError = vi.fn();
+  const quotaError = Object.assign(new Error('Storage full'), {
+    name: 'QuotaExceededError',
+  });
+  const broken = {
+    setItem: () => { throw quotaError; },
+  };
+
+  expect(saveState(broken, defaults, STORAGE_KEY, onError)).toBe(false);
+  expect(onError).toHaveBeenCalledWith('quota', quotaError);
+});
 
   it('persists tasks, check-in and settings across loads', () => {
     const state = { set: { theme: 'dark', size: 20 },

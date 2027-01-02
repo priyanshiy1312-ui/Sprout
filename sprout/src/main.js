@@ -1,15 +1,60 @@
 import "./style.css";
 import { quoteForToday } from "./quotes.js";
 import { mountWeek } from './weekly-view.js';
+ feat/24-study-goals
+import { mountGoals } from './goals-view.js';
+
+import {
+  achievementProgress,
+  newlyEarnedBadges,
+  normalizeEarnedBadges,
+  currentWeekStart,
+  weeklyPlanProgress,
+} from './achievements.js';
+
+import { mountCalendar } from './calendar-view.js';
+import { analyzeStudyPatterns } from './study-patterns.js';
+
 import { recommendations, moveRecommendation, taskPriority, deadlineInfo } from './prioritization.js';
 import { taskDeadline, scheduleTask, removeSchedule, localDateKey, rollover, isDue, occurrenceKey, completeOccurrence, undoCompletion } from './recurrence.js';
 import { recordCompletion, studyRecommendations } from "./recommendations.js";
 import {
-  achievementProgress, newlyEarnedBadges, normalizeEarnedBadges,
-  currentWeekStart, weeklyPlanProgress,
-} from './achievements.js';
-import { visibleTasks, plantStage, parseTasks, moveTask, toggleTask, deleteTask } from "./planner.js";
-import { loadState, saveState } from "./storage.js";
+  visibleTasks,
+  plantStage,
+  parseTasks,
+  moveTask,
+  toggleTask,
+  deleteTask,
+  filterAndSortTasks,
+  taskKey,
+  findDuplicateTasks
+} from "./planner.js";
+ feat/estimated-vs-actual-time
+
+ import {
+  normalizeActualMinutes,
+    compareTaskTime,
+    formatDifference,
+    summarizeTimeUsage,
+} from "./time-comparison.js";
+
+
+ 
+
+import { getBrowserStorage, loadState, saveState } from "./storage.js";
+
+feature/study-pattern-prediction
+
+import { getBrowserStorage, loadState, saveState } from "./storage.js";
+
+
+import { getBrowserStorage, loadState, saveState } from "./storage.js";
+
+
+import { initCloudSync } from "./account.js";
+
+import { createStudyBackup, importStudyBackup } from "./data-backup.js";
+
 import {
   DEFAULT_POMODORO, MIN_DURATION, MAX_FOCUS_MINUTES, MAX_BREAK_MINUTES,
   MIN_LONG_BREAK_INTERVAL, MAX_LONG_BREAK_INTERVAL,
@@ -18,11 +63,16 @@ import {
   syncTimer, elapsedSessionSeconds, recordFocusSession, sanitizeActiveTimer,
   filterFocusHistory, summarizeFocusHistory, formatTime,
 } from "./focus-timer.js";
+import { weeklySubjectStats, formatStudyTime } from "./subject-stats.js";
 import { MAX_REMIND_MINUTES, normalizeReminder, trackFocus, shouldRemind, dismissReminder } from "./break-reminder.js";
 import {
   MIN_AVAILABLE_HOURS, MAX_AVAILABLE_HOURS, MAX_GOALS_LENGTH,
   validateRequirements, generateStudyPlan, planItemsToTasks,
 } from "./ai-planner.js";
+import {
+  analyzeWorkload, normalizeWorkloadState, recordDailyWorkload,
+  dismissWorkloadSuggestion, restoreWorkloadSuggestions,
+} from "./workload-monitor.js";
 const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const KEY='sprout.v1',DEF={
   set:{dys:0,size:16,hc:0,rm:0,calm:0,theme:'auto'},
@@ -39,12 +89,79 @@ const KEY='sprout.v1',DEF={
   demoMode:false,
   occurrenceHistory:[],
   focusHistory:[],
+ feat/24-study-goals
+    goalHistory:[],
+
+  workload:{dismissed:{},snapshots:[]},
+
   streak:0,
   subjectColors:{}
 };
-let S=loadState(localStorage,DEF,KEY);
+ feat/estimated-vs-actual-time
+
+ feature/study-pattern-prediction
+
+
+
+const storage = getBrowserStorage();
+let S = loadState(storage, DEF, KEY, (reason) => {
+  const error = $('#err');
+  error.textContent = reason === 'corrupt'
+    ? 'Your saved data could not be read. Default data has been loaded.'
+    : 'Browser storage is unavailable. Your plan still works for this visit.';
+  error.hidden = false;
+});
+ feature/study-pattern-prediction
+
+ feat/estimated-vs-actual-time
+
+
+
 S.earnedBadges = normalizeEarnedBadges(S.earnedBadges);
+S.workload = normalizeWorkloadState(S.workload);
 S.demoMode = S.demoMode === true;
+let taskFilters = {
+  search: '',
+  subject: 'all',
+  status: 'all',
+  priorities: ['low', 'medium', 'high'],
+  sortDuration: 'default',
+  sortPriority: 'default'
+};
+
+const tidyState = () => {
+  S.earnedBadges = normalizeEarnedBadges(S.earnedBadges);
+  S.workload = normalizeWorkloadState(S.workload);
+  S.demoMode = S.demoMode === true;
+};
+tidyState();
+// A redraw would throw away an open editor or a half-typed field.
+const hasDraft = () => Boolean($('#main .task-editor')) || [...document.querySelectorAll(
+  '#main input:is([type=text],[type=date],[type=number]):not([data-subject-hex]):not([data-br]), #main textarea')]
+  .some(field => field.value !== field.defaultValue);
+const redraw = () => {
+  if (location.hash.split('?')[0] !== '#/focus' && !hasDraft()) draw(true);
+};
+const cloud = initCloudSync({
+  defaults: DEF,
+  getState: () => S,
+  isBusy: hasDraft,
+  applyState: doc => {
+    if (!saveState(storage, { ...S, ...doc }, KEY)) return false;
+    Object.assign(S, doc);
+    tidyState();
+    redraw();
+    return true;
+  },
+  // Another tab saved. Keep this tab's own screen state (the "_" fields).
+  reload: () => {
+    const ui = Object.fromEntries(Object.entries(S).filter(([name]) => name.startsWith('_')));
+    Object.assign(S, loadState(storage, DEF, KEY), ui);
+    tidyState();
+    redraw();
+  },
+});
+
 const palette = ['#3976b8','#8b5ca8','#38845b','#b36b25','#b34f70','#237f86','#886b36','#635bc0','#a54b3c','#526b80'];
 const subjectKey = subject => String(subject || 'General').trim().toLowerCase() || 'general';
 const validColor = color => typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color);
@@ -130,11 +247,21 @@ function subjectColorPanel() {
 
 function save(){
   if (S.recommendationOrder && day) S.recommendationOrder = todayPlan().order;
+  if (day && !S.demoMode) S.workload = recordDailyWorkload(S.workload, S.tasks, day);
   persist();
 }
 function persist() {
-  if (!saveState(localStorage, S, KEY)) $('#err').hidden = false;
+  saveState(storage, S, KEY, (reason) => {
+    const error = $('#err');
+    error.textContent = reason === 'quota'
+      ? 'Your browser storage is full. Free up some space to save your progress.'
+      : 'Browser storage is unavailable. Your plan still works for this visit.';
+    error.hidden = false;
+  });
+
+  cloud.changed();
 }
+
 const SEED=[['Biology','Summarise Chapter 4','Read just the first page of Chapter 4'],['Maths','Practise 5 integration problems','Solve one worked example'],['History','Outline your essay introduction','Write one opening sentence'],['Physics','Review lab notes','Skim your lab notes once'],['English','Annotate the assigned poem','Underline three lines that stand out'],['Chemistry','Make 20 flashcards','Make 5 flashcards'],['CS','Debug assignment 3','Re-read the error message and note one clue']].map(x=>({s:x[0],t:x[1],tiny:x[2],done:false}));
 const HIST=[['Mon','Okay',4],['Tue','Great',7],['Wed','Low',2],['Thu','Okay',4],['Fri','Great',6],['Sat','Low',1],['Sun','Okay',3]].map(x=>({d:x[0],e:x[1],n:x[2]}));
 const FULL={Mon:'Monday',Tue:'Tuesday',Wed:'Wednesday',Thu:'Thursday',Fri:'Friday',Sat:'Saturday',Sun:'Sunday'};
@@ -146,6 +273,32 @@ function focusFirst(...selectors) {
   for (const selector of selectors) {
     const el = $(selector);
     if (el && !el.disabled) return el.focus();
+  }
+}
+const dialogOpeners = new WeakMap();
+const dialogFocusable = 'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+function focusableInDialog(dialog) {
+  return [...dialog.querySelectorAll(dialogFocusable)]
+    .filter(el => !el.hidden && !el.closest('[hidden]'));
+}
+function openDialog(dialog, onConfirm) {
+  const opener = document.activeElement;
+  dialogOpeners.set(dialog, opener);
+  dialog.returnValue = '';
+  dialog.addEventListener('close', () => {
+    const target = dialogOpeners.get(dialog);
+    dialogOpeners.delete(dialog);
+    if (dialog.returnValue === 'confirm' && onConfirm) {
+      onConfirm();
+      if (document.activeElement === document.body) $('#main').focus({ preventScroll: true });
+      return;
+    }
+    if (target?.isConnected) target.focus();
+    else if (document.activeElement === document.body) $('#main').focus({ preventScroll: true });
+  }, { once: true });
+  if (!dialog.open) dialog.showModal();
+  if (!dialog.contains(document.activeElement)) {
+    (dialog.querySelector('[autofocus]') || focusableInDialog(dialog)[0])?.focus();
   }
 }
 // Show (or clear, with no message) an error tied to its field by aria-describedby.
@@ -186,6 +339,12 @@ function reconcileDay(now = new Date()) {
   if (S.recommendationOrder || tasks.some((task, i) => task !== S.tasks[i])) {
     S.tasks = tasks;
     save();
+  } else if (!S.demoMode) {
+    const nextWorkload = recordDailyWorkload(S.workload, S.tasks, day);
+    if (JSON.stringify(nextWorkload) !== JSON.stringify(S.workload)) {
+      S.workload = nextWorkload;
+      persist();
+    }
   }
   return true;
 }
@@ -199,7 +358,7 @@ function watchMidnight() {
   if (T.on && T.run) tick();
   // Keep an active focus session or an in-progress edit intact.
   if (!changed) return;
-  if (['#/today', '#/week'].includes(location.hash.split('?')[0])) draw(true);
+  if (['#/today', '#/week', '#/calendar'].includes(location.hash.split('?')[0])) draw(true);
   // Refresh only read-only rows. Rebuilding My tasks would discard open forms.
   for (const row of document.querySelectorAll('[data-summary]')) {
     row.innerHTML = planSummary(S.tasks[row.dataset.summary]);
@@ -230,6 +389,185 @@ function plant(st,cls){let h=st*30,L='';for(let i=0;i<4;i++)if(st>i){const y=190
 const fl=st===4?`<g class="${cls||''}">${[0,72,144,216,288].map(a=>`<ellipse cx="100" cy="${200-h-16}" rx="8" ry="14" fill="var(--coral)" transform="rotate(${a} 100 ${200-h})"/>`).join('')}<circle cx="100" cy="${200-h}" r="9" fill="#e9b949"/></g>`:'';
 return `<svg viewBox="0 0 200 240" role="img" aria-label="Plant at stage ${st+1} of 5: ${SN[st]}"><path d="M68 205h64l-8 30H76z" fill="var(--coral)"/><ellipse cx="100" cy="205" rx="32" ry="7" fill="#6b4a37"/>${st===0?'<ellipse cx="100" cy="198" rx="8" ry="5" fill="#8a6a4f"/>':`<line x1="100" y1="200" x2="100" y2="${200-h}" stroke="var(--btn)" stroke-width="6" stroke-linecap="round"/>`}${L}${fl}</svg>`}
 const dots=()=>S.tasks.length?'':'';
+
+function studyPatternsSection() {
+  const patterns = analyzeStudyPatterns({
+    completionHistory: S.completionHistory,
+    energyCheckins: S.energyCheckins,
+    focusHistory: S.focusHistory,
+    demoMode: S.demoMode,
+  });
+
+  const heading = `
+    <h2 id="study-patterns-title">
+      Personalized study patterns
+    </h2>
+    <p class="mut">
+      Based on your last ${patterns.historyDays} days
+      of recorded activity.
+    </p>
+  `;
+
+  if (patterns.demoMode) {
+    return `
+      <section class="card study-patterns"
+        aria-labelledby="study-patterns-title">
+        ${heading}
+        <p class="mut">
+          Personalized predictions are unavailable in demo mode.
+          Build your own study history to discover your patterns.
+        </p>
+      </section>
+    `;
+  }
+
+  function renderBars(groups) {
+    const max = Math.max(1, ...groups.map(row => row.count));
+
+    return `
+      <ul class="sp-chart">
+        ${groups.map(row => `
+          <li class="sp-chart-row">
+            <div class="sp-chart-label">
+              <span>${esc(row.label)}</span>
+              <strong>${row.count}</strong>
+            </div>
+            <div class="sp-track" aria-hidden="true">
+              <div class="sp-fill"
+                style="width:${row.count / max * 100}%">
+              </div>
+            </div>
+          </li>
+        `).join('')}
+      </ul>
+    `;
+  }
+
+  return `
+    <section class="card study-patterns"
+      aria-labelledby="study-patterns-title">
+
+      ${heading}
+
+      <div class="sp-summary">
+        <div class="sp-stat">
+          <strong>${patterns.totalCompletions}</strong>
+          <span>Recorded completions</span>
+        </div>
+        <div class="sp-stat">
+          <strong>${patterns.activeDays}</strong>
+          <span>Active study days</span>
+        </div>
+      </div>
+
+      ${!patterns.sufficientHistory ? `
+        <p class="sp-notice">
+          Keep recording your study activity.
+          At least 10 completions across 5 different days
+          are needed for task-based predictions.
+        </p>
+      ` : ''}
+
+      <div class="sp-grid">
+        <div class="sp-panel">
+          <h3>Task completion times</h3>
+          ${renderBars(patterns.periods)}
+          <p class="mut">
+            ${patterns.timedCompletions} completions
+            with recorded times.
+          </p>
+        </div>
+
+        <div class="sp-panel">
+          <h3>Weekly study activity</h3>
+          ${renderBars(patterns.weekdays)}
+        </div>
+      </div>
+
+      <h3>Energy and study activity</h3>
+
+      <div class="sp-energy-grid">
+        ${patterns.energy.map(row => `
+          <div class="sp-energy">
+            <strong>
+              ${esc(row.level[0].toUpperCase() + row.level.slice(1))}
+            </strong>
+
+            <span class="sp-energy-value">
+              ${row.average === null
+                ? '—'
+                : row.average.toFixed(1)}
+            </span>
+
+            <span class="mut">
+              ${row.average === null
+                ? 'Not enough data'
+                : 'Recorded tasks/day'}
+            </span>
+
+            <small>
+              ${row.days} check-in ${row.days === 1 ? 'day' : 'days'}
+            </small>
+          </div>
+        `).join('')}
+      </div>
+
+      <p class="mut">
+        Energy averages require at least three past
+        check-in days per energy level.
+      </p>
+
+      <h3>Focus session patterns</h3>
+
+      <div class="sp-summary">
+        <div class="sp-stat">
+          <strong>${patterns.focus.sessions}</strong>
+          <span>Completed sessions</span>
+        </div>
+        <div class="sp-stat">
+          <strong>${patterns.focus.minutes}</strong>
+          <span>Total focus minutes</span>
+        </div>
+        <div class="sp-stat">
+          <strong>
+            ${patterns.focus.averageMinutes ?? '—'}
+          </strong>
+          <span>Average session minutes</span>
+        </div>
+      </div>
+
+      <h3>Personalized suggestions</h3>
+
+      ${patterns.predictions.length ? `
+        <ul class="sp-predictions">
+          ${patterns.predictions.map(item => `
+            <li>
+              <strong>${esc(item.title)}</strong>
+              <p>${esc(item.message)}</p>
+              <small class="mut">
+                ${esc(item.evidence)}
+              </small>
+            </li>
+          `).join('')}
+        </ul>
+      ` : `
+        <p class="mut">
+          More consistent study history will help
+          Sprout discover useful patterns.
+        </p>
+      `}
+
+      <p class="sp-disclaimer mut">
+        Suggestions reflect recorded activity, not
+        guaranteed productivity. Task completion times
+        do not necessarily represent study start times.
+        Missing completions do not prove that no studying
+        occurred.
+      </p>
+    </section>
+  `;
+}
+
 /* ---- Views ---- */
 const frequencies = { daily: 'Daily', weekly: 'Weekly', weekdays: 'Weekdays', custom: 'Custom days' };
 const weekdayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -290,6 +628,94 @@ function achievementIllustration(id) {
   return illustrations[id] || '';
 }
 
+const WORKLOAD_SEVERITY = {
+  info: 'Note',
+  gentle: 'Gentle check',
+  attention: 'Heads up',
+};
+const CONSISTENCY_LABEL = {
+  'insufficient-history': 'Gathering history',
+  steady: 'Steady pace',
+  dropped: 'Lighter recent pace',
+  improving: 'Building momentum',
+};
+function workloadSection({ compact = false } = {}) {
+  const report = analyzeWorkload({
+    tasks: S.tasks,
+    completionHistory: S.completionHistory,
+    occurrenceHistory: S.occurrenceHistory,
+    hist: S.hist,
+    focusHistory: S.focusHistory,
+    weekly: S.weekly,
+    energy: S.energy,
+    workload: S.workload,
+    today: day,
+    demoMode: S.demoMode,
+  });
+  if (compact && !report.suggestions.length) return '';
+
+  const { summary, historical, consistency } = report;
+  const metrics = compact ? '' : `<dl class="wl-metrics">
+    <div><dt>Due today</dt><dd>${summary.completedCount} / ${summary.plannedCount} done</dd></div>
+    <div><dt>Pending time</dt><dd>${summary.pendingMinutes} min</dd></div>
+    <div><dt>Pace trend</dt><dd>${CONSISTENCY_LABEL[consistency.status] || 'Gathering history'}</dd></div>
+    <div><dt>Daily average</dt><dd>${historical.avgCompletedPerDay !== null ? `${historical.avgCompletedPerDay.toFixed(1)} tasks` : 'Not enough history yet'}</dd></div>
+  </dl>`;
+
+  const items = report.suggestions.map(item => {
+    const taskList = item.items.length
+      ? `<ul class="wl-task-list">${item.items.map(t => `<li><b>${esc(t.title)}</b> <span class="mut">· ${esc(t.subject)} · ${t.minutes} min</span></li>`).join('')}</ul>`
+      : '';
+    return `<li class="wl-item wl-${item.severity}">
+      <div class="wl-item-head">
+        <span class="wl-badge">${WORKLOAD_SEVERITY[item.severity] || 'Note'}</span>
+        <button type="button" class="lnk wl-dismiss" data-a="wl-dismiss" data-v="${esc(item.id)}" aria-label="Dismiss suggestion: ${esc(item.title)}">Dismiss</button>
+      </div>
+      <h3>${esc(item.title)}</h3>
+      <p>${esc(item.message)}</p>
+      <p class="mut wl-tip">${esc(item.suggestion)}</p>
+      ${taskList}
+      ${item.action ? `<a class="lnk wl-action" href="${item.action.href}">${esc(item.action.label)} →</a>` : ''}
+    </li>`;
+  }).join('');
+
+  const body = report.suggestions.length
+    ? `<ul class="wl-list">${items}</ul>`
+    : `<p class="mut" style="margin:0">${report.dismissedCount > 0 ? 'All current workload suggestions are dismissed.' : 'Your current workload looks balanced. Small, steady steps add up.'}</p>`;
+
+  const restoreBtn = !compact && report.dismissedKeys.length
+    ? `<div class="row wl-footer"><button type="button" class="b o" data-a="wl-restore">Show dismissed suggestions (${report.dismissedKeys.length})</button></div>`
+    : '';
+
+  return `<section class="card${compact ? ' ne wl-compact' : ' wl-card'}" aria-labelledby="${compact ? 'wl-today-title' : 'workload-title'}"${compact ? '' : ' style="margin-top:24px"'}>
+    <h2 id="${compact ? 'wl-today-title' : 'workload-title'}" tabindex="-1" style="font-size:1.25rem">Workload &amp; pacing</h2>
+    <p class="mut wl-note">Based on your recorded tasks and history — a planning aid, not a medical or psychological assessment.</p>
+    ${metrics}
+    ${body}
+    ${restoreBtn}
+  </section>`;
+}
+
+function timeUsageSection() {
+  const usage = summarizeTimeUsage(S.tasks);
+  if (!usage.count) {
+    return `<section class="card" style="margin-top:24px" aria-labelledby="time-usage-title">
+      <h2 id="time-usage-title" style="font-size:1.25rem">Estimated vs actual time</h2>
+      <p class="mut">Add actual minutes to tasks to compare your estimates with the time you spent.</p>
+    </section>`;
+  }
+  return `<section class="card" style="margin-top:24px" aria-labelledby="time-usage-title">
+    <h2 id="time-usage-title" style="font-size:1.25rem">Estimated vs actual time</h2>
+    <p class="mut">Based on ${usage.count} task${usage.count === 1 ? '' : 's'} with recorded actual time.</p>
+    <dl class="wl-metrics">
+      <div><dt>Estimated total</dt><dd>${usage.totalEstimated} min</dd></div>
+      <div><dt>Actual total</dt><dd>${usage.totalActual} min</dd></div>
+      <div><dt>Difference</dt><dd>${formatDifference(usage.difference)}</dd></div>
+      <div><dt>Average per task</dt><dd>${usage.averageDifference >= 0 ? '+' : ''}${usage.averageDifference} min</dd></div>
+    </dl>
+  </section>`;
+}
+
 function achievementSection() {
   const now = new Date();
   const plannedKeys = activeWeeklyPlanKeys(now);
@@ -340,12 +766,24 @@ function noteField(task = {}) {
     <button type="button" class="lnk" data-a="clearNote">Clear note</button>`;
 }
 
+function actualTimeField(task = {}) {
+  return `<label class="f">Actual minutes spent (optional)
+    <input name="actualM" type="text" inputmode="numeric"
+      value="${task.actualM ?? ''}" placeholder="e.g. 30"
+      style="width: 140px; flex-shrink: 0;">
+  </label>`;
+}
+
 function noteSummary(task) {
   return task.notes ? `<span class="schedule">📝 ${esc(task.notes)}</span>` : '';
 }
 
 function planSummary(t) {
-  return `${subjectDot(t.s)}<b>${esc(t.t)}</b>${t.done?' ✓ done':''}<br><span class="mut" style="font-size:.875rem">${esc(t.s)} · ${esc(t.m||25)} min · First step: ${esc(t.tiny)}</span>${prioritySummary(t)}${scheduleSummary(t)}${noteSummary(t)}`;
+  const cmp = compareTaskTime(t);
+  const timeText = cmp
+    ? `${cmp.estimated} min (est) · ${cmp.actual} min (actual) · ${formatDifference(cmp.difference)}`
+    : `${esc(t.m || 25)} min`;
+  return `${subjectDot(t.s)}<b>${esc(t.t)}</b>${t.done ? ' ✓ done' : ''}<br><span class="mut" style="font-size:.875rem">${esc(t.s)} · ${timeText} · First step: ${esc(t.tiny)}</span>${prioritySummary(t)}${scheduleSummary(t)}${noteSummary(t)}`;
 }
 
 function prioritySummary(task, info = deadlineInfo(task, day)) {
@@ -368,6 +806,7 @@ function todayList(plan, limit) {
   const positions = new Map(items.map((item, i) => [item.key, i]));
   const row = item => {
     const { task: t, key } = item;
+    const cmp = compareTaskTime(t);
     const index = positions.get(key);
     const id = esc(t.id);
     const context = low && !String(t.tiny).includes(t.t) ? t.t + ' · ' + t.s : t.s;
@@ -381,7 +820,7 @@ function todayList(plan, limit) {
         <span class="mut">${esc(context)}${t.done ? ' · Done ✓' : ''}</span>
         ${prioritySummary(t, item)}${scheduleSummary(t)}${noteSummary(t)}</span>
       </label>
-      <div class="row"><span class="tag">${low ? 10 : item.minutes} min</span>
+      <div class="row"><span class="tag">${cmp ? `${cmp.estimated} est / ${cmp.actual} actual` : `${low ? 10 : item.minutes} min`}</span>
         ${t.done || !key ? '' : move('up', index === 0) + move('down', index === items.length - 1)}
       </div>
     </li>`;
@@ -479,12 +918,19 @@ function recordSessionIfNeeded(status = 'completed') {
   if (!T || T.mode !== 'focus' || T.recorded) return null;
   const now = new Date();
   const result = recordFocusSession(S.focusHistory, T, {
-    now,
-    dateKey: day,
-    energy: S.energyDate === day ? S.energy : undefined,
-    status,
+  now,
+  dateKey: localDateKey(now),
+  energy: S.energyDate === day ? S.energy : undefined,
+  status,
+  demoMode: S.demoMode,
   });
-  if (!result.entry) return null;
+  if (!result.entry) {
+    if (result.timer !== T && result.timer?.recorded) {
+      T = result.timer;
+      persistActiveTimer();
+    }
+    return null;
+  }
   S.focusHistory = result.history;
   T = result.timer;
   S._fhcf = false;
@@ -551,7 +997,7 @@ function focusHistoryInner() {
       <option value="interrupted" ${fhFilter.status === 'interrupted' ? 'selected' : ''}>Interrupted</option>
       <option value="cancelled" ${fhFilter.status === 'cancelled' ? 'selected' : ''}>Cancelled</option>
     </select></label>
-    ${hasFilter ? '<button type="button" class="lnk" data-a="fh-reset-filters">Clear filters</button>' : ''}
+    ${hasFilter ? '<button type="button" id="clear-task-filters-btn" class="lnk" data-a="fh-reset-filters">Clear filters</button>' : ''}
   </div>`;
   const items = filtered.slice().reverse().slice(0, 20).map(formatSessionEntry).join('');
   const listMarkup = filtered.length
@@ -569,6 +1015,31 @@ function focusHistoryInner() {
     ${filters}
     ${listMarkup}
     ${clearControls}`;
+}
+
+function studyPicker() {
+  const open = S.tasks.filter(t => !t.done);
+  const linked = open.some(t => t.id === T.taskId);
+  const current = !linked && T.subject ? `<option value="keep" selected>${esc(T.subject)}</option>` : '';
+  return `<label class="study-pick">Studying
+    <select id="study-task"><option value="">No subject</option>${current}${open.map(t =>
+      `<option value="${esc(t.id)}" ${t.id === T.taskId ? 'selected' : ''}>${esc(t.t)} (${esc(t.s || 'General')})</option>`).join('')}</select></label>`;
+}
+
+function subjectCard() {
+  const history = Array.isArray(S.focusHistory) ? S.focusHistory : [];
+  const stats = weeklySubjectStats(history, [...S.subs, ...S.tasks.map(t => t.s || 'General')], day);
+  const max = Math.max(stats.unassigned, ...stats.rows.map(r => r.seconds), 1);
+  const bar = (name, seconds) => `<li><span>${esc(name)}</span><span class="mut">${formatStudyTime(seconds)}</span>
+    <span class="subj-bar" aria-hidden="true"><span style="width:${seconds / max * 100}%;background:${esc(S.subjectColors?.[subjectKey(name)] || 'var(--btn)')}"></span></span></li>`;
+  const summary = stats.total
+    ? `<p>${formatStudyTime(stats.total)} studied on ${stats.daysStudied} of the last 7 days.</p>
+      ${stats.most.length ? `<p>Most studied: <b>${esc(stats.most.join(', '))}</b>${stats.least.length ? `. Least studied: <b>${esc(stats.least.join(', '))}</b>` : ''}</p>` : ''}`
+    : '<p class="mut">No study time in the last 7 days. Pick a task on the Focus screen to start tracking.</p>';
+  return `<div class="card" style="margin-top:24px" id="insights-subjects">
+    <h2 style="font-size:1.25rem">Last 7 days by subject</h2>${summary}
+    <ul class="subj-list">${stats.rows.map(r => bar(r.name, r.seconds)).join('')}${stats.unassigned ? bar('Unassigned', stats.unassigned) : ''}</ul>
+  </div>`;
 }
 
 function focusSettingsInner() {
@@ -661,6 +1132,35 @@ function ensureAiSubjects() {
 function aiDraftTotal(draft = aiState.draft) {
   if (!draft || !Array.isArray(draft.items)) return 0;
   return draft.items.reduce((sum, item) => sum + (item.included !== false ? (parseInt(item.m, 10) || 0) : 0), 0);
+}
+
+function updateAiDraftItem(input) {
+  const item = aiState.draft?.items?.[Number(input.dataset.i)];
+  if (!item) return;
+
+  const field = input.dataset.aiEdit;
+
+  if (field === 'included') {
+    item.included = input.checked;
+  } else if (field === 'm') {
+    item.m = Math.min(180, Math.max(5, parseInt(input.value, 10) || 25));
+  } else {
+    item[field] = input.value;
+  }
+
+  const budget = $('#ai-budget');
+
+  if (budget && aiState.draft) {
+    const total = aiDraftTotal(aiState.draft);
+    const over = total > aiState.draft.availableMinutes;
+    const count = aiState.draft.items.filter(x => x.included !== false).length;
+
+    budget.className = over ? 'ai-warn' : 'mut';
+    budget.textContent = `Selected: ${total} min of ${aiState.draft.availableMinutes} min available (${count} ${count === 1 ? 'task' : 'tasks'})${over ? ' · Over your time limit — adjust minutes or uncheck an item.' : ''}`;
+
+    const saveBtn = $('#ai-save-btn');
+    if (saveBtn) saveBtn.disabled = count === 0;
+  }
 }
 
 function aiDraftMarkup() {
@@ -791,6 +1291,21 @@ async function runAiGeneration() {
   $('#ai-save-btn')?.focus();
 }
 
+function confirmDuplicateTasks(candidates, action, proceed, ignoreId = null) {
+  const duplicates = findDuplicateTasks(S.tasks, candidates, ignoreId);
+  if (!duplicates.length) return proceed();
+  const dialog = $('#dup-dialog');
+  const unique = [...new Map(duplicates.map(task => [taskKey(task), task])).values()];
+  $('#dup-title').textContent = unique.length === 1 ? 'Possible duplicate task' : 'Possible duplicate tasks';
+  $('#dup-desc').innerHTML = `<p>${unique.length === 1
+    ? 'A task with the same title and subject already exists:'
+    : 'These tasks match existing tasks by title and subject:'}</p>
+    <ul>${unique.map(task => `<li><b>${esc(task.t)}</b> <span class="mut">${esc(task.s || 'General')}</span></li>`).join('')}</ul>
+    <p class="mut">You can still ${action.toLowerCase()} ${unique.length === 1 ? 'it' : 'them'} if this is intentional.</p>`;
+  $('#dup-confirm').textContent = action + ' anyway';
+  openDialog(dialog, proceed);
+}
+
 function saveTask(form) {
   const data = new FormData(form);
   const editing = form.dataset.a === 'save';
@@ -798,23 +1313,45 @@ function saveTask(form) {
   const previous = editing && S.tasks.find(t => t.id == form.dataset.v);
   const title = data.get('t').trim();
   const error = (field, message) => {
-    form.querySelector('[role="alert"]').textContent = message;
-    field.setAttribute('aria-invalid', 'true');
-    field.focus();
+    let errorBox = form.querySelector('[role="alert"]');
+
+    if (!errorBox) {
+      errorBox = document.createElement('p');
+      errorBox.setAttribute('role', 'alert');
+      errorBox.className = 'field-err';
+      form.appendChild(errorBox);
+    }
+
+    errorBox.textContent = message;
+    field?.setAttribute('aria-invalid', 'true');
+    field?.focus();
   };
   if (!title) return error(form.elements.t, 'Enter a task name.');
   if (editing && !previous) return;
   let task = previous ? { ...previous } : { id: freshId(), done: false, m: 25 };
   task.t = title;
   task.s = data.get('s').trim() || 'General';
-    const notes = (data.get('notes') || '').trim();
+
+      const notes = (data.get('notes') || '').trim();
   if (notes) task.notes = notes;
   else delete task.notes;
+
+  const rawActual = data.get('actualM');
+  if (rawActual !== null && String(rawActual).trim() !== '') {
+    task.actualM = normalizeActualMinutes(rawActual);
+  } else {
+   delete task.actualM;
+  }
+
   if (editing) {
     task.m = Math.min(180, Math.max(5, parseInt(data.get('m'), 10) || 25));
     task.tiny = data.get('tiny').trim() || 'Start with just 10 minutes';
-  } else task.tiny = 'Start with just 10 minutes: ' + title;
-
+  } else {
+    if (data.get('m')) {
+      task.m = Math.min(180, Math.max(5, parseInt(data.get('m'), 10) || 25));
+    }
+    task.tiny = 'Start with just 10 minutes: ' + title;
+  }
   const frequency = data.get('frequency');
   const days = data.getAll('days').map(Number);
   const start = data.get('start');
@@ -849,36 +1386,47 @@ function saveTask(form) {
         ? 'Choose a valid deadline on or after ' + displayDate(task.scheduledFor) + ' or clear it.'
         : 'Choose a valid deadline or clear it.');
   }
-  if (editing) {
-    const oldKey = subjectKey(previous.s);
-    const newKey = subjectKey(task.s);
+  const commit = () => {
+    if (editing) {
+      const oldKey = subjectKey(previous.s);
+      const newKey = subjectKey(task.s);
 
-    const oldStillUsed = S.subs.some(s => subjectKey(s) === oldKey)
-        || S.tasks.some(t => t !== previous && subjectKey(t.s) === oldKey);
+      const oldStillUsed = S.subs.some(s => subjectKey(s) === oldKey)
+          || S.tasks.some(t => t !== previous && subjectKey(t.s) === oldKey);
 
-    const newAlreadyUsed = S.subs.some(s => subjectKey(s) === newKey)
-        || S.tasks.some(t => t !== previous && subjectKey(t.s) === newKey);
+      const newAlreadyUsed = S.subs.some(s => subjectKey(s) === newKey)
+          || S.tasks.some(t => t !== previous && subjectKey(t.s) === newKey);
 
-    if (oldKey !== newKey && !oldStillUsed && !newAlreadyUsed
-        && !validColor(S.subjectColors[newKey])) {
-        S.subjectColors = {
-            ...S.subjectColors,
-            [newKey]: subjectColor(previous.s)
-        };
+      if (oldKey !== newKey && !oldStillUsed && !newAlreadyUsed
+          && !validColor(S.subjectColors[newKey])) {
+          S.subjectColors = {
+              ...S.subjectColors,
+              [newKey]: subjectColor(previous.s)
+          };
+      }
+      S.tasks[S.tasks.indexOf(previous)] = task;
+    } else {
+      S.tasks.push(task);
     }
-}
-if (editing) S.tasks[S.tasks.indexOf(previous)] = task;
-  else S.tasks.push(task);
-  S._ed = null;
-  save();
-  draw(true);
-  say(editing ? 'Task updated' : 'Task added');
-  $(editing ? '#ed' + task.id : '#single-title')?.focus();
+    S._ed = null;
+    save();
+    draw(true);
+    say(editing ? 'Task updated' : 'Task added');
+    $(editing ? '#ed' + task.id : '#single-title')?.focus();
+  };
+
+  if (editing) {
+    if (taskKey(previous) === taskKey(task)) return commit();
+    confirmDuplicateTasks([task], 'Save', commit, task.id);
+  } else {
+    confirmDuplicateTasks([task], 'Add', commit);
+  }
 }
 
 const TIMES=['Morning','Afternoon','Evening'];
 const V={
 week: () => '<div id="week"></div>',
+calendar: () => '<div id="calendar"></div>',
 '':()=>`<div class="grid hero"><div><p class="mut" style="font-weight:500">An adaptive study planner</p><h1>Study at the pace your energy allows.</h1><p style="font-size:1.25rem" class="mut">Sprout reshapes your day around how you feel. No guilt-trip task lists, just the right amount for today.</p><div class="row"><button class="b" data-a="demo">Try the demo</button><a class="b o" data-a="fresh" href="#/onboard">Start fresh</a></div></div><div class="pl" aria-hidden="true"><svg class="sway" viewBox="0 0 200 240" style="max-width:320px">${plant(4).replace(/^<svg[^>]*>/,'').replace('</svg>','')}</svg></div></div>
 <section style="margin-top:64px" aria-labelledby="h-how"><h2 id="h-how">How it works</h2><div class="grid g3">${[['Check in','Tell Sprout your energy: Low, Okay or Great. It takes five seconds.'],['Get your plan','Low days show two tiny steps. Great days unlock the full list and a stretch goal.'],['Watch it grow','Every finished task grows your plant through five stages. Gentle feedback, no streak shame.']].map((x,i)=>`<div class="card"><div class="num" aria-hidden="true">${i+1}</div><h3>${x[0]}</h3><p class="mut">${x[1]}</p></div>`).join('')}</div></section>
 <section style="margin-top:64px" aria-labelledby="h-a11y"><h2 id="h-a11y">Accessibility is the core, not an add-on</h2><div class="grid g3">${[['Dyslexia-friendly mode','Roomier spacing and an easy-to-read typeface.'],['Your text size','Scale text up or down and it stays that way.'],['High contrast + calm mode','Stronger contrast, and a mode that hides everything non-essential.'],['Reduced motion','Respects your system setting and has its own switch.'],['Keyboard and screen reader ready','Skip link, focus rings, live timer announcements.'],['Never colour alone','Every state also has a label, icon or pattern.']].map(x=>`<div class="card" style="padding:20px"><h3>${x[0]}</h3><p class="mut" style="margin:0">${x[1]}</p></div>`).join('')}</div></section>
@@ -891,15 +1439,17 @@ const suggestions = studyRecommendations(plan.rows.map(row => row.task), S.compl
   visible: plan.rows.slice(0, a.length), manual: Boolean(plan.order), energy: e, expanded, now: new Date(),
 });
 const list=a.length?todayList(plan,a.length):`<div class="card" style="text-align:center"><div aria-hidden="true" style="font-size:3rem">🪴</div><h2>Nothing planned yet</h2><p class="mut">Add your first task, or load sample tasks to explore.</p><a class="b" href="#/plan">Add my tasks</a> <button class="b o" data-a="demo">Load demo tasks</button></div>`;
+ feature/daily-motivational-quotes
 return `<div class="${e==='low'?'low':''}"><div class="row" style="justify-content:space-between"><div><h1>${S.name?'Hi '+esc(S.name)+'. ':''}${E.t==='Low'?'A gentle day':E.t==='Okay'?'A steady day':'A big day'}</h1><p class="mut" style="font-size:1.25rem">${E.msg}</p><p class="mut" aria-label="Daily motivational quote" style="font-size:1.1rem">💬 ${quoteForToday(e)}</p></div><a class="b o" href="#/checkin">Change energy</a></div>
 <div class="grid g2" style="margin-top:16px"><div><div class="row" style="margin-bottom:12px;justify-content:space-between"><h2 style="margin:0;font-size:1.25rem">${e==='low'?'Your tiny steps':'Today’s tasks'}</h2><span aria-hidden="true" class="mut">${dn} of ${a.length} done</span></div><div class="prog" role="progressbar" aria-label="Tasks done" aria-valuemin="0" aria-valuemax="${a.length}" aria-valuenow="${dn}" style="margin-bottom:20px"><i style="width:${a.length?dn/a.length*100:0}%"></i></div>${list}
-${a.length&&dn===a.length?'<div class="card" style="margin-top:20px"><h3>Today’s goal complete 🌸</h3><p class="mut" style="margin:0">Your plant is in full bloom. Rest well.</p></div>':''}
-fix/9-keyboard-screen-reader
-<p style="margin-top:16px"><a href="#/plan">Manage, edit or reorder my tasks</a></p>${e!=='low'?`<form data-a="add" class="row" style="margin-top:20px;flex-wrap:nowrap"><label class="sr" for="nt">Add a task</label><input id="nt" type="text" placeholder="Add a task…" aria-describedby="nt-error"><button class="b o" type="submit">Add</button></form><p id="nt-error" class="field-err" role="alert"></p>`:''}</div>
-<aside class="grid" style="align-content:start"><section class="card ne" aria-labelledby="study-recommendations"><h2 id="study-recommendations" style="font-size:1.25rem">Your study recommendations</h2><ul>${studyRecommendations(plan.rows.map(row => row.task),S.completionHistory,S.hist).map(message=>`<li>${esc(message)}</li>`).join('')}</ul><p class="mut" style="font-size:.875rem">Based on your recorded activity, not measured focus time.</p></section><div class="card pl"><h2 style="font-size:1.25rem">Your plant</h2><div id="pl">${plant(st,rm()?'':(S._ls!==st?'pop':''))}</div><p style="margin:0"><b>${SN[st]}</b> <span class="mut">· stage ${st+1} of 5</span></p></div>
 
-<p style="margin-top:16px"><a href="#/plan">Manage, edit or reorder my tasks</a></p>${e!=='low'?`<form data-a="add" class="row" style="margin-top:20px;flex-wrap:nowrap"><label class="sr" for="nt">Add a task</label><input id="nt" type="text" placeholder="Add a task…"><button class="b o" type="submit">Add</button></form>`:''}</div>
-<aside class="grid" style="align-content:start"><section class="card ne" aria-labelledby="study-recommendations"><h2 id="study-recommendations" style="font-size:1.25rem">Your study recommendations</h2><ul>${suggestions.map(message=>`<li>${esc(message)}</li>`).join('')}</ul><p class="mut" style="font-size:.875rem">Based on your recorded activity, not measured focus time.</p></section><div class="card pl"><h2 style="font-size:1.25rem">Your plant</h2><div id="pl">${plant(st,rm()?'':(S._ls!==st?'pop':''))}</div><p style="margin:0"><b>${SN[st]}</b> <span class="mut">· stage ${st+1} of 5</span></p></div>
+return `<div class="${e==='low'?'low':''}"><div class="row today-head" style="justify-content:space-between"><div><h1>${S.name?'Hi '+esc(S.name)+'. ':''}${E.t==='Low'?'A gentle day':E.t==='Okay'?'A steady day':'A big day'}</h1><p class="mut" style="font-size:1.25rem">${E.msg}</p></div><a class="b o" href="#/checkin">Change energy</a></div>
+<div class="grid g2" style="margin-top:16px"><div><div class="row today-progress-head" style="margin-bottom:12px;justify-content:space-between"><h2 style="margin:0;font-size:1.25rem">${e==='low'?'Your tiny steps':'Today’s tasks'}</h2><span aria-hidden="true" class="mut">${dn} of ${a.length} done</span></div><div class="prog" role="progressbar" aria-label="Tasks done" aria-valuemin="0" aria-valuemax="${a.length}" aria-valuenow="${dn}" style="margin-bottom:20px"><i style="width:${a.length?dn/a.length*100:0}%"></i></div>${list}
+
+${a.length&&dn===a.length?'<div class="card" style="margin-top:20px"><h3>Today’s goal complete 🌸</h3><p class="mut" style="margin:0">Your plant is in full bloom. Rest well.</p></div>':''}
+<p style="margin-top:16px"><a href="#/plan">Manage, edit or reorder my tasks</a></p>${e!=='low'?`<form data-a="add" class="row quick-add" style="margin-top:20px"><label class="sr" for="nt">Add a task</label><input id="nt" type="text" placeholder="Add a task…" aria-describedby="nt-error"><button class="b o" type="submit">Add</button></form><p id="nt-error" class="field-err" role="alert"></p>`:''}</div>
+<aside class="grid" style="align-content:start">${workloadSection({ compact: true })}<section class="card ne" aria-labelledby="study-recommendations"><h2 id="study-recommendations" style="font-size:1.25rem">Your study recommendations</h2><ul>${suggestions.map(message=>`<li>${esc(message)}</li>`).join('')}</ul><p class="mut" style="font-size:.875rem">Based on your recorded activity, not measured focus time.</p></section><div class="card pl"><h2 style="font-size:1.25rem">Your plant</h2><div id="pl">${plant(st,rm()?'':(S._ls!==st?'pop':''))}</div><p style="margin:0"><b>${SN[st]}</b> <span class="mut">· stage ${st+1} of 5</span></p></div>
+
 
 ${a.length?`<div class="card"><h3>${e==='low'&&!S.pomodoro?.customized?'One 10-minute step':'Focus block'}</h3><p class="mut">${e==='low'&&!S.pomodoro?.customized?'Just ten minutes. You can stop whenever.':'A customizable Pomodoro timer with breaks and session history.'}</p><a class="b" href="#/focus">Start ${activeFocusMinutes()}-min focus</a></div>`:''}
 ${e==='great'?`<div class="card ne"><h3>Stretch goal ✨</h3><p class="mut" style="margin:0">Explain one concept out loud in 5 minutes, no notes.</p></div><div class="card ne"><h3>🔥 ${S.streak||1}-day streak</h3><p class="mut" style="margin:0">Low days count too. Showing up is the point.</p></div>`:''}</aside></div></div>`},
@@ -911,6 +1461,7 @@ focus:()=>`<div class="fs"><div class="fs-inner">
   <button type="button" class="chip" data-a="tmode" data-v="longBreak" aria-pressed="false">Long break</button>
 </div>
 <p id="mode" class="mut" style="font-size:1.25rem;font-weight:500">Focus time</p>
+${studyPicker()}
 <div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="90" fill="none" stroke="var(--sage)" stroke-width="10"/><circle id="rg" cx="100" cy="100" r="90" fill="none" stroke="var(--btn)" stroke-width="10" stroke-linecap="round" stroke-dasharray="565.5" stroke-dashoffset="0"/></svg><div class="in"><div class="tm" id="tm" role="timer" aria-live="off">--:--</div></div></div>
 <p id="fstats" class="mut fh-stats"></p>
 <p id="fm" class="mut" style="min-height:1.6em;margin-top:12px"></p>
@@ -925,7 +1476,7 @@ focus:()=>`<div class="fs"><div class="fs-inner">
   <details class="card fs-panel" id="timer-settings">${focusSettingsInner()}</details>
   <details class="card fs-panel" id="focus-history">${focusHistoryInner()}</details>
 </div>
-<p class="row" style="justify-content:center;margin-top:16px"><button class="lnk" data-a="ap">Accessibility</button></p>
+<p class="row" style="justify-content:center;margin-top:16px"><button type="button" class="lnk" data-a="ap" aria-haspopup="dialog"><span aria-hidden="true">♿</span> Accessibility</button></p>
 </div></div>`,
 insights:()=>{const H=S.hist;
 const focusCard = (() => {
@@ -937,36 +1488,225 @@ const focusCard = (() => {
     <p class="mut">${stats.totalSessions} ${stats.totalSessions === 1 ? 'session' : 'sessions'} completed · ${stats.totalMinutes} total minutes focused (Today: ${stats.todaySessions} · ${stats.todayMinutes} min).</p>
     <ol class="fh-list">${list.slice().reverse().slice(0, 10).map(entry => `<li><b>${entry.durationMinutes}-min focus</b> · <span class="mut">${esc(displaySessionTime(entry.completedAt))}</span></li>`).join('')}</ol>
   </div>`;
-})();
-if(!H.length)return `<div class="card" style="max-width:560px;margin:auto;text-align:center"><div aria-hidden="true" style="font-size:3rem">📈</div><h1 style="font-size:1.75rem">No history yet</h1><p class="mut">Complete a few days with Sprout and patterns appear here.</p><button class="b" data-a="demo">Load demo week</button></div>${achievementSection()}${focusCard}`;
-const mx=Math.max(...H.map(x=>x.n),1),best=H.reduce((a,b)=>b.n>a.n?b:a),low=H.filter(x=>x.e==='Low'),avg=low.length?Math.round(low.reduce((s,x)=>s+x.n,0)/low.length):0,tm=(S.time||'Morning').toLowerCase();
-return `<h1>Insights</h1><div class="card"><p style="font-size:1.25rem"><b>You focus best on ${FULL[best.d]} ${tm}s.</b> <span class="mut">${low.length?`Even on Low days you finished about ${avg} tasks. Small steps add up.`:''}</span></p><svg class="chart" viewBox="0 0 420 220" role="img" aria-label="Tasks completed per day: ${H.map(x=>`${x.d} ${x.n} tasks on a ${x.e} day`).join(', ')}" style="width:100%;max-width:640px">${H.map((x,i)=>{const h=x.n/mx*140,X=14+i*58;const fill=x.e==='Great'?'var(--btn)':x.e==='Okay'?'var(--leaf)':'var(--coral)';return `<rect x="${X}" y="${170-h}" width="40" height="${h}" rx="8" fill="${fill}" ${x.e==='Low'?'stroke="var(--ink)" stroke-dasharray="4 3"':''}/><text x="${X+20}" y="${164-h}" text-anchor="middle">${x.n}</text><text x="${X+20}" y="190" text-anchor="middle">${x.d}</text><text x="${X+20}" y="208" text-anchor="middle" style="font-weight:600">${x.e[0]}</text>`}).join('')}</svg><p class="mut" style="font-size:.875rem;margin:8px 0 0">Bars show tasks completed. L = Low, O = Okay, G = Great energy. Low-energy bars have a dashed outline.</p></div>${achievementSection()}${focusCard}`},
 
+})();
+ feat/estimated-vs-actual-time
+if(!H.length)return `<div class="card" style="max-width:560px;margin:auto;text-align:center"><div aria-hidden="true" style="font-size:3rem">📈</div><h1 style="font-size:1.75rem">No history yet</h1><p class="mut">Complete a few days with Sprout and patterns appear here.</p><button class="b" data-a="demo">Load demo week</button></div>${subjectCard()}${timeUsageSection()}${workloadSection()}${achievementSection()}${focusCard}`;
+const mx=Math.max(...H.map(x=>x.n),1),best=H.reduce((a,b)=>b.n>a.n?b:a),low=H.filter(x=>x.e==='Low'),avg=low.length?Math.round(low.reduce((s,x)=>s+x.n,0)/low.length):0,tm=(S.time||'Morning').toLowerCase();
+return `<h1>Your week</h1><div class="card"><p style="font-size:1.25rem"><b>You focus best on ${FULL[best.d]} ${tm}s.</b> <span class="mut">${low.length?`Even on Low days you finished about ${avg} tasks. Small steps add up.`:''}</span></p><svg class="chart" viewBox="0 0 420 220" role="img" aria-label="Tasks completed per day: ${H.map(x=>`${x.d} ${x.n} tasks on a ${x.e} day`).join(', ')}" style="width:100%;max-width:640px">${H.map((x,i)=>{const h=x.n/mx*140,X=14+i*58;const fill=x.e==='Great'?'var(--btn)':x.e==='Okay'?'var(--leaf)':'var(--coral)';return `<rect x="${X}" y="${170-h}" width="40" height="${h}" rx="8" fill="${fill}" ${x.e==='Low'?'stroke="var(--ink)" stroke-dasharray="4 3"':''}/><text x="${X+20}" y="${164-h}" text-anchor="middle">${x.n}</text><text x="${X+20}" y="190" text-anchor="middle">${x.d}</text><text x="${X+20}" y="208" text-anchor="middle" style="font-weight:600">${x.e[0]}</text>`}).join('')}</svg><p class="mut" style="font-size:.875rem;margin:8px 0 0">Bars show tasks completed. L = Low, O = Okay, G = Great energy. Low-energy bars have a dashed outline.</p></div>${subjectCard()}${timeUsageSection()}${workloadSection()}${achievementSection()}${focusCard}`},
 plan:()=>{const ed=S._ed,ib='class="b o" style="padding:0 14px;min-width:48px"';
-const row=(t,i)=>ed===t.id?`<li><form data-a="save" data-v="${esc(t.id)}" data-occurrence="${occurrenceKey(t) || ''}" class="task-editor"><label class="f" for="e1">Task</label><input id="e1" name="t" type="text" value="${esc(t.t)}" required aria-describedby="edit-error"><label class="f" for="e2">Subject</label><input id="e2" name="s" type="text" value="${esc(t.s)}"><label class="f" for="e3">Minutes (5 to 180)</label><input id="e3" name="m" type="text" inputmode="numeric" value="${esc(t.m||25)}"><label class="f" for="e4">Tiny first step (shown on Low days)</label><input id="e4" name="tiny" type="text" value="${esc(t.tiny)}">${priorityFields(t)}${noteField(t)}${repeatFields(t)}<div class="row" style="margin-top:8px"><button class="b" type="submit">Save</button><button class="b o" type="button" data-a="cx">Cancel</button></div></form></li>`:`<li style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px"><span data-summary="${i}" style="flex:1;min-width:180px">${planSummary(t)}</span><button ${ib} id="u${esc(t.id)}" data-a="up" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} up" ${i?'':'disabled'}>↑</button><button ${ib} id="n${esc(t.id)}" data-a="dn" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} down" ${i<S.tasks.length-1?'':'disabled'}>↓</button><button ${ib} id="ed${esc(t.id)}" data-a="ed" data-v="${esc(t.id)}" aria-label="Edit ${esc(t.t)}">Edit</button><button ${ib} id="x${esc(t.id)}" data-a="del" data-v="${esc(t.id)}" aria-label="Delete ${esc(t.t)}${t.recurrence?' and stop repeats':''}">Delete${t.recurrence?' and stop repeats':''}</button></li>`;
+
+ feature/study-pattern-prediction
+
+if (!H.length) return `
+  <div class="card" style="max-width:560px;margin:auto;text-align:center">
+    <div aria-hidden="true" style="font-size:3rem">📈</div>
+    <h1 style="font-size:1.75rem">No history yet</h1>
+    <p class="mut">Complete a few days with Sprout and patterns appear here.</p>
+    <button class="b" data-a="demo">Load demo week</button>
+  </div>
+  ${studyPatternsSection()}
+  ${subjectCard()}
+  ${workloadSection()}
+  ${achievementSection()}
+  ${focusCard}`;
+
+const mx = Math.max(...H.map(x => x.n), 1),
+  best = H.reduce((a, b) => b.n > a.n ? b : a),
+  low = H.filter(x => x.e === 'Low'),
+  avg = low.length
+    ? Math.round(low.reduce((s, x) => s + x.n, 0) / low.length)
+    : 0;
+return `<h1>Your week</h1><div class="card"><p style="font-size:1.25rem"><b>Your highest recorded daily completion count was ${best.n} tasks on ${FULL[best.d]}.</b> <span class="mut">${low.length?`Even on Low days you finished about ${avg} tasks. Small steps add up.`:''}</span></p><svg class="chart" viewBox="0 0 420 220" role="img" aria-label="Tasks completed per day: ${H.map(x=>`${x.d} ${x.n} tasks on a ${x.e} day`).join(', ')}" style="width:100%;max-width:640px">${H.map((x,i)=>{const h=x.n/mx*140,X=14+i*58;const fill=x.e==='Great'?'var(--btn)':x.e==='Okay'?'var(--leaf)':'var(--coral)';return `<rect x="${X}" y="${170-h}" width="40" height="${h}" rx="8" fill="${fill}" ${x.e==='Low'?'stroke="var(--ink)" stroke-dasharray="4 3"':''}/><text x="${X+20}" y="${164-h}" text-anchor="middle">${x.n}</text><text x="${X+20}" y="190" text-anchor="middle">${x.d}</text><text x="${X+20}" y="208" text-anchor="middle" style="font-weight:600">${x.e[0]}</text>`}).join('')}</svg><p class="mut" style="font-size:.875rem;margin:8px 0 0">Bars show tasks completed. L = Low, O = Okay, G = Great energy. Low-energy bars have a dashed outline.</p></div>${studyPatternsSection()}${subjectCard()}${workloadSection()}${achievementSection()}${focusCard}`},
+plan:()=>{const ed=S._ed,ib='class="b o" style="padding:0 14px;min-width:48px"';
+
+if(!H.length)return `<div class="card" style="max-width:560px;margin:auto;text-align:center"><div aria-hidden="true" style="font-size:3rem">📈</div><h1 style="font-size:1.75rem">No history yet</h1><p class="mut">Complete a few days with Sprout and patterns appear here.</p><button class="b" data-a="demo">Load demo week</button></div>${subjectCard()}${workloadSection()}${achievementSection()}${focusCard}`;
+const mx=Math.max(...H.map(x=>x.n),1),best=H.reduce((a,b)=>b.n>a.n?b:a),low=H.filter(x=>x.e==='Low'),avg=low.length?Math.round(low.reduce((s,x)=>s+x.n,0)/low.length):0,tm=(S.time||'Morning').toLowerCase();
+return `<h1>Your week</h1><div class="card"><p style="font-size:1.25rem"><b>You focus best on ${FULL[best.d]} ${tm}s.</b> <span class="mut">${low.length?`Even on Low days you finished about ${avg} tasks. Small steps add up.`:''}</span></p><svg class="chart" viewBox="0 0 420 220" role="img" aria-label="Tasks completed per day: ${H.map(x=>`${x.d} ${x.n} tasks on a ${x.e} day`).join(', ')}" style="width:100%;max-width:640px">${H.map((x,i)=>{const h=x.n/mx*140,X=14+i*58;const fill=x.e==='Great'?'var(--btn)':x.e==='Okay'?'var(--leaf)':'var(--coral)';return `<rect x="${X}" y="${170-h}" width="40" height="${h}" rx="8" fill="${fill}" ${x.e==='Low'?'stroke="var(--ink)" stroke-dasharray="4 3"':''}/><text x="${X+20}" y="${164-h}" text-anchor="middle">${x.n}</text><text x="${X+20}" y="190" text-anchor="middle">${x.d}</text><text x="${X+20}" y="208" text-anchor="middle" style="font-weight:600">${x.e[0]}</text>`}).join('')}</svg><p class="mut" style="font-size:.875rem;margin:8px 0 0">Bars show tasks completed. L = Low, O = Okay, G = Great energy. Low-energy bars have a dashed outline.</p></div>${subjectCard()}${workloadSection()}${achievementSection()}${focusCard}`},
+plan:()=>{const ed=S._ed,ib='class="b o plan-task-btn"';
+
+
+const hasActiveFilters =
+  taskFilters.search.trim() !== '' ||
+  taskFilters.subject !== 'all' ||
+  taskFilters.status !== 'all' ||
+  taskFilters.priorities.length !== 3 ||
+  taskFilters.sortDuration !== 'default' ||
+  taskFilters.sortPriority !== 'default';
+
+const subjects = [...new Set(S.tasks.map(t => t.s).filter(Boolean))].sort();
+
+const filteredTasks = filterAndSortTasks(S.tasks, taskFilters);
+ feat/estimated-vs-actual-time
+const row=(t,i)=>ed===t.id?`<li><form data-a="save" data-v="${esc(t.id)}" data-occurrence="${occurrenceKey(t) || ''}" class="task-editor"><label class="f" for="e1">Task</label><input id="e1" name="t" type="text" value="${esc(t.t)}" required><label class="f" for="e2">Subject</label><input id="e2" name="s" type="text" value="${esc(t.s)}"><label class="f" for="e3">Minutes (5 to 180)</label><input id="e3" name="m" type="text" inputmode="numeric" value="${esc(t.m||25)}"><label class="f" for="e4">Tiny first step (shown on Low days)</label><input id="e4" name="tiny" type="text" value="${esc(t.tiny)}">${priorityFields(t)}${noteField(t)}${actualTimeField(t)}${repeatFields(t)}<div class="row" style="margin-top:8px"><button class="b" type="submit">Save</button><button class="b o" type="button" data-a="cx">Cancel</button></div></form></li>`:`<li style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px"><span data-summary="${i}" style="flex:1;min-width:180px">${planSummary(t)}</span><button ${ib} id="u${esc(t.id)}" data-a="up" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} up" ${!hasActiveFilters && i > 0 ? '' : 'disabled'}>↑</button><button ${ib} id="n${esc(t.id)}" data-a="dn" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} down" ${!hasActiveFilters && i < S.tasks.length - 1 ? '' : 'disabled'}>↓</button><button ${ib} id="ed${esc(t.id)}" data-a="ed" data-v="${esc(t.id)}" aria-label="Edit ${esc(t.t)}">Edit</button><button ${ib} id="x${esc(t.id)}" data-a="del" data-v="${esc(t.id)}" aria-label="Delete ${esc(t.t)}${t.recurrence?' and stop repeats':''}">Delete${t.recurrence?' and stop repeats':''}</button></li>`;
+
+const row=(t,i)=>ed===t.id?`<li><form data-a="save" data-v="${esc(t.id)}" data-occurrence="${occurrenceKey(t) || ''}" class="task-editor"><label class="f" for="e1">Task</label><input id="e1" name="t" type="text" value="${esc(t.t)}" required><label class="f" for="e2">Subject</label><input id="e2" name="s" type="text" value="${esc(t.s)}"><label class="f" for="e3">Minutes (5 to 180)</label><input id="e3" name="m" type="text" inputmode="numeric" value="${esc(t.m||25)}"><label class="f" for="e4">Tiny first step (shown on Low days)</label><input id="e4" name="tiny" type="text" value="${esc(t.tiny)}">${priorityFields(t)}${noteField(t)}${repeatFields(t)}<div class="row" style="margin-top:8px"><button class="b" type="submit">Save</button><button class="b o" type="button" data-a="cx">Cancel</button></div></form></li>`:`<li class="plan-task-item"><span class="plan-task-summary" data-summary="${i}">${planSummary(t)}</span><div class="row plan-task-actions"><button ${ib} id="u${esc(t.id)}" data-a="up" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} up" ${!hasActiveFilters && i > 0 ? '' : 'disabled'}>↑</button><button ${ib} id="n${esc(t.id)}" data-a="dn" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} down" ${!hasActiveFilters && i < S.tasks.length - 1 ? '' : 'disabled'}>↓</button><button ${ib} id="ed${esc(t.id)}" data-a="ed" data-v="${esc(t.id)}" aria-label="Edit ${esc(t.t)}">Edit</button><button ${ib} id="x${esc(t.id)}" data-a="del" data-v="${esc(t.id)}" aria-label="Delete ${esc(t.t)}${t.recurrence?' and stop repeats':''}">Delete${t.recurrence?' and stop repeats':''}</button></div></li>`;
+
 return `<div style="max-width:760px;margin:auto"><h1>My tasks</h1><p class="mut" style="font-size:1.25rem">Add, edit and reorder your own tasks. Today recommends 2 tasks on Low days and 4 on Okay days. Reordering here keeps your own list separate.</p>
 <form class="card single-task" data-a="single">
   <h2>Add a task</h2>
   <div class="row">
-    <label>Task<input id="single-title" name="t" type="text" required aria-describedby="new-error"></label>
+    <label>Task   <input id="single-title"name="t" type="text" required aria-describedby="new-error"><span id="new-error" class="field-err" role="alert"></span></label>
     <label>Subject (optional)<input name="s" type="text"></label>
+  </div>
+    <div class="row">
+    <label>Estimated minutes (5 to 180)<input name="m" type="text" inputmode="numeric" value="25"></label>
+    <label>Actual minutes (optional)<input name="actualM" type="text" inputmode="numeric" placeholder="e.g. 30" style="min-width: 120px;"></label>
   </div>
   ${priorityFields()}
   ${repeatFields()}
   <button class="b" type="submit">Add task</button>
 </form>
-<details class="card ai-planner" id="ai-planner" ${aiState.open ? 'open' : ''}>${aiPlannerInner()}</details>
-<form data-a="bulk" class="card" style="margin-bottom:24px"><label class="f" for="bk">Add several tasks at once</label><p class="mut" id="bk-hint" style="font-size:.875rem;margin:0 0 8px">One per line. Optional format: <code>Subject: task | minutes | tiny first step</code></p><textarea id="bk" rows="5" aria-describedby="bk-hint bk-error" placeholder="Maths: Practise integration | 30 | Solve one example&#10;Read chapter 5&#10;History: Revise dates | 20"></textarea><p id="bk-error" class="field-err" role="alert"></p><div class="row" style="margin-top:12px"><button class="b" type="submit">Add tasks</button><button class="b o" type="button" data-a="demo">Load demo tasks</button></div></form>
-<div class="row" style="justify-content:space-between;margin-bottom:12px"><h2 id="tasks-title" tabindex="-1" style="margin:0;font-size:1.25rem">Your tasks (${S.tasks.length})</h2><span class="row"><button class="b o" data-a="rst" id="reset-progress">Reset progress</button><button class="b o" data-a="clr" id="clear-all">${S._cf?'Tap again to delete all':'Clear all'}</button></span></div>
-${S.tasks.length?`<ul class="tl">${S.tasks.map(row).join('')}</ul>`:'<div class="card" style="text-align:center"><div aria-hidden="true" style="font-size:3rem">📝</div><h2>No tasks yet</h2><p class="mut" style="margin:0">Paste a few lines above to get started.</p></div>'}
+<details class="card ai-planner" id="ai-planner" ${aiState.open ? 'open' : ''}>
+  ${aiPlannerInner()}
+</details>
+<form data-a="bulk" class="card" style="margin-bottom:24px">
+  <label class="f" for="bk">Add several tasks at once</label>
+  <p class="mut" id="bk-hint" style="font-size:.875rem;margin:0 0 8px">
+    One per line. Optional format: <code>Subject: task | minutes | tiny first step</code>
+  </p>
+  <textarea
+    id="bk"
+    rows="5"
+    aria-describedby="bk-hint bk-error"
+    placeholder="Maths: Practise integration | 30 | Solve one example&#10;Read chapter 5&#10;History: Revise dates | 20"
+  ></textarea>
+  <p id="bk-error" class="field-err" role="alert"></p>
+  <div class="row" style="margin-top:12px">
+    <button class="b" type="submit">Add tasks</button>
+    <button class="b o" type="button" data-a="demo">Load demo tasks</button>
+  </div>
+</form>
+<section class="card task-filter-panel" aria-labelledby="task-filter-title">
+    <div class="task-filter-heading">
+      <h2 id="task-filter-title">Find and organise tasks</h2>
+      <p>Search, filter and sort your study tasks</p>
+    </div>
+
+    <div class="task-search-wrap">
+      <span aria-hidden="true">⌕</span>
+      <input
+        id="task-search"
+        type="search"
+        placeholder="Search by task title..."
+        value="${esc(taskFilters.search)}"
+        aria-label="Search tasks by title"
+      >
+    </div>
+
+    <div class="task-filter-grid">
+      <div class="task-filter-group">
+        <div class="task-filter-label">
+          <span class="filter-icon" aria-hidden="true">▤</span>
+          <div><h3>Subject</h3><p>Choose a subject</p></div>
+        </div>
+        <select data-task-filter="subject">
+          <option value="all">All subjects</option>
+          ${subjects.map(subject =>
+            `<option value="${esc(subject)}"
+              ${taskFilters.subject === subject ? 'selected' : ''}>
+              ${esc(subject)}
+            </option>`
+          ).join('')}
+        </select>
+      </div>
+
+      <div class="task-filter-group">
+        <div class="task-filter-label">
+          <span class="filter-icon" aria-hidden="true">✓</span>
+          <div><h3>Completion</h3><p>Filter by status</p></div>
+        </div>
+        <div class="task-pill-group">
+          ${['all', 'completed', 'pending'].map(value => `
+            <label class="task-pill">
+              <input type="radio" name="task-status"
+                data-task-filter="status" value="${value}"
+                ${taskFilters.status === value ? 'checked' : ''}>
+              <span>${value === 'all' ? 'All' : value === 'completed' ? 'Complete' : 'Pending'}</span>
+            </label>
+          `).join('')}
+        </div>
+      </div>
+
+      <div class="task-filter-group">
+        <div class="task-filter-label">
+          <span class="filter-icon" aria-hidden="true">⚑</span>
+          <div><h3>Priority</h3><p>Filter by urgency</p></div>
+        </div>
+        <div class="task-pill-group priority-pills">
+          ${['all', 'high', 'medium', 'low'].map(value => `
+            <label class="task-pill">
+              <input type="checkbox"
+                data-priority-filter="${value}"
+                ${value === 'all'
+                  ? taskFilters.priorities.length === 3 ? 'checked' : ''
+                  : taskFilters.priorities.includes(value) ? 'checked' : ''}>
+              <span>${value === 'all' ? 'All' : value[0].toUpperCase() + value.slice(1)}</span>
+            </label>
+          `).join('')}
+        </div>
+      </div>
+
+      <div class="task-sort-section">
+        <div class="task-filter-label">
+          <span class="filter-icon" aria-hidden="true">↕</span>
+          <div><h3>Sort by Duration</h3><p>Arrange by time required</p></div>
+        </div>
+        <select data-task-filter="sortDuration">
+          <option value="default" ${taskFilters.sortDuration === 'default' ? 'selected' : ''}>Default order</option>
+          <option value="asc" ${taskFilters.sortDuration === 'asc' ? 'selected' : ''}>Shortest first</option>
+          <option value="desc" ${taskFilters.sortDuration === 'desc' ? 'selected' : ''}>Longest first</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="task-filter-footer">
+      <span class="mut" aria-live="polite">
+        Showing ${filteredTasks.length} of ${S.tasks.length} tasks
+      </span>
+      <button type="button" class="b o" data-a="clear-task-filters">
+        Clear filters
+      </button>
+    </div>
+  </section>
+  <div class="row" style="justify-content:space-between;margin-bottom:12px">
+  <h2 id="tasks-title" tabindex="-1" style="margin:0;font-size:1.25rem">Your tasks (${S.tasks.length})</h2>
+  <span class="row"><button class="b o" data-a="rst">Reset progress</button><button id="clear-all" class="b o" data-a="clr">${S._cf?'Tap again to delete all':'Clear all'}</button>
+  </span>
+</div>
+${
+  !S.tasks.length
+    ? `<div class="card" style="text-align:center">
+        <h2>No tasks yet</h2>
+        <p class="mut">Paste a few lines above to get started.</p>
+      </div>`
+    : filteredTasks.length
+      ? `<ul class="tl">${filteredTasks.map(task =>
+          row(task, S.tasks.indexOf(task))
+        ).join('')}</ul>`
+      : `<div class="card" style="text-align:center">
+          <h2>No matching tasks</h2>
+          <p class="mut">Try changing your search or filters.</p>
+        </div>`
+}
 ${subjectColorPanel()}
 ${completionLog()}
+<section class="card" style="margin-top:24px" aria-labelledby="backup-title">
+  <h2 id="backup-title" style="font-size:1.25rem;margin-top:0">Backup &amp; restore</h2>
+  <p class="mut" style="margin:0 0 12px">Export a JSON backup of your study data, or restore a validated backup without overwriting existing data on errors.</p>
+  <div class="row" style="gap:12px;align-items:center;flex-wrap:wrap">
+    <button class="b o" type="button" id="export-backup" data-a="export-backup">Export backup (JSON)</button>
+    <label class="b o" for="import-backup-file" style="cursor:pointer">Import backup (JSON)</label>
+    <input id="import-backup-file" type="file" accept=".json,application/json" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)" />
+  </div>
+  <div id="backup-feedback" style="margin-top:12px"></div>
+</section>
 <div class="row" style="margin-top:24px"><a class="b o" href="#/onboard">Edit my name, subjects and study time</a><a class="b" href="#/checkin">Back to my day</a></div></div>`},
 design:()=>`<div style="max-width:760px;margin:auto"><h1>Design decisions</h1><h2>The problem</h2><p>Students abandon planners because long lists feel like accusations on low-energy days. Guilt leads to avoidance, avoidance leads to quitting.</p><h2>Personas</h2><div class="grid"><div class="card"><h3>Meera, 19, first-year engineering</h3><p class="mut" style="margin:0">Juggles six subjects and variable sleep. Needs permission to do less on bad days without feeling behind.</p></div><div class="card"><h3>Sam, 21, dyslexia, final-year</h3><p class="mut" style="margin:0">Dense screens tire him. Needs adjustable type, spacing and a way to hide clutter.</p></div></div><h2 style="margin-top:32px">Why each choice</h2><ul><li><b>Energy check-in first:</b> the plan follows the person, not the reverse.</li><li><b>Max two tiny steps on Low days:</b> lowers the barrier to starting; whitespace and soft surfaces lower visual load.</li><li><b>A plant, not a score:</b> growth feedback rewards progress without punishing missed days.</li><li><b>Accessibility panel on every page:</b> settings persist and include dyslexia mode, text size, high contrast, reduced motion and calm mode.</li><li><b>Never colour alone:</b> chips show ✓, done tasks show “Done ✓”, chart bars carry letters and patterns.</li><li><b>Your tasks, your words:</b> add many tasks at once, edit any detail and reorder; the top of the list is what appears on Low days.</li><li><b>Focus mode:</b> one number, big and readable; a break button removes the guilt of stopping.</li></ul></div>`
 };
 /* ---- Router ---- */
 let T={on:false},lastStage=0;
-const NAVL=[['today','Today'],['plan','My tasks'],['week','Weekly plan'],['checkin','Check-in'],['insights','Insights'],['design','Design notes']];
+const NAVL=[['today','Today'],['plan','My tasks'],['week','Weekly plan'],['calendar','Calendar'],['checkin','Check-in'],['insights','Insights'],['design','Design notes']];
 // Name each page in the title and on <main>, which receives focus after navigation.
 function namePage(v) {
   const name = v === 'onboard' ? `Set up, step ${(S._ob || 0) + 1} of 3`
@@ -990,10 +1730,13 @@ if(v==='focus'){
 }else{
   T={on:false};
 }
-$('#nav').innerHTML=(v===''||v==='onboard')?`<a href="#/design">Design notes</a><button class="lnk" data-a="ap" aria-haspopup="dialog">♿ Accessibility</button>`:NAVL.map(x=>`<a href="#/${x[0]}" ${x[0]===v?'aria-current="page"':''} class="${x[0]==='insights'||x[0]==='design'?'ne':''}">${x[1]}</a>`).join('')+`<button class="lnk" data-a="ap" aria-haspopup="dialog">♿ Accessibility</button>`;
+$('#nav').innerHTML=(v===''||v==='onboard')?`<a href="#/design">Design notes</a><button type="button" class="lnk" data-a="ap" aria-haspopup="dialog"><span aria-hidden="true">♿</span> Accessibility</button>`:NAVL.map(x=>`<a href="#/${x[0]}" ${x[0]===v?'aria-current="page"':''} class="${x[0]==='insights'||x[0]==='design'?'ne':''}">${x[1]}</a>`).join('')+`<button type="button" class="lnk" data-a="ap" aria-haspopup="dialog"><span aria-hidden="true">♿</span> Accessibility</button>`;
 const draft = keep && v === 'today' && $('#nt')?.value;
 $('#main').innerHTML=V[v]();
- feat/achievements
+ feat/24-study-goals
+if (v === 'week') mountWeek($('#week'), S, day, { esc, displayDate, save: persist, say, subjectKey });
+if (v === 'insights') mountGoals($('#main'), S, day, { displayDate, save: persist, say });
+
 if (v === 'week') mountWeek($('#week'), S, day, {
   esc, displayDate, save: persist, say, subjectKey,
   onPlanUpdate: () => {
@@ -1004,11 +1747,27 @@ if (v === 'week') mountWeek($('#week'), S, day, {
     }
   },
 });
+if (v === 'calendar') mountCalendar($('#calendar'), S, day, {
+  esc, displayDate, subjectDot, say,
+  onToggle: (task, checked, occKey) => {
+    const now = new Date();
+    reconcileDay(now);
+    if (!changeCompletion(task, checked, occKey, now)) {
+      draw(true);
+      return;
+    }
+    const badgeNames = checked ? awardBadges() : [];
+    logDay(now);
+    save();
+    say(`${task.t} ${checked ? 'marked done' : 'marked not done'}.${badgeNames.length ? ` Badge earned: ${badgeNames.join(', ')}.` : ''}`);
+    draw(true);
+  },
+});
 
 namePage(v);
 // The focus page covers the header, so keep hidden links out of the Tab order.
 $('#hd').toggleAttribute('inert', v === 'focus');
-if (v === 'week') mountWeek($('#week'), S, day, { esc, displayDate, save: persist, say, subjectKey });
+
 
 if (draft && $('#nt')) $('#nt').value = draft;
 if(v==='today')S._ls=stage();
@@ -1059,11 +1818,14 @@ function paint(){
 let lastAnnouncedMinute = null;
 function tickCompletion(){
   if(T.mode==='focus'){
-    recordSessionIfNeeded('completed');
-    const nextKind=recommendedBreakType(T);
-    const nextMins=Math.round((nextKind==='long'?T.longBreak:T.shortBreak)/60);
-    notifyCompletion(`Focus session complete. Nice work! Ready for a ${nextMins}-minute ${nextKind} break?`);
-  }else{
+    const entry=recordSessionIfNeeded('completed');
+    if(entry){
+      const nextKind=recommendedBreakType(T);
+      const nextMins=Math.round((nextKind==='long'?T.longBreak:T.shortBreak)/60);
+      notifyCompletion(`Focus session complete. Nice work! Ready for a ${nextMins}-minute ${nextKind} break?`);
+    }
+  }else if(!T.recorded){
+    T={...T,recorded:true};
     notifyCompletion('Break over. Ready when you are.');
   }
   clearInterval(T.iv);
@@ -1120,7 +1882,7 @@ function showUndoToast(task, occurrence) {
   toast.setAttribute('role', 'status');
   toast.innerHTML = `<span>Completed <b>${esc(task.t)}</b></span>
     <div class="row" style="gap:8px">
-      <button type="button" class="b o" data-a="undo-tog">Undo</button>
+      <button type="button" class="b o" data-a="undo-tog" aria-label="Undo completing ${esc(task.t)}">Undo</button>
       <button type="button" class="lnk" data-a="undo-dismiss" aria-label="Dismiss notification">✕</button>
     </div>`;
   document.body.appendChild(toast);
@@ -1128,17 +1890,49 @@ function showUndoToast(task, occurrence) {
 }
 
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,v=b.dataset.v;
+if (a === 'clear-task-filters') {
+  taskFilters = {
+    search: '',
+    subject: 'all',
+    status: 'all',
+    priorities: ['low', 'medium', 'high'],
+    sortDuration: 'default',
+    sortPriority: 'default'
+  };
+
+  draw();
+  return;
+}
 if(a==='demo')demo();
 else if(a==='fresh'){
   if(S.demoMode){
     S.completionHistory=[];
-    S.tasks=S.tasks.map(({completedOn,nextScheduledFor,...task})=>({...task,done:false}));
+    S.tasks=S.tasks.map(
+      ({completedOn,nextScheduledFor,...task})=>({
+        ...task,
+        done:false
+      })
+    );
+
+    // Prevent an active demo timer from carrying over.
+    clearInterval(T.iv);
+    T={on:false};
+    S.activeTimer=null;
   }
+
   S.demoMode=false;
   S._ob=0;
   save();
   location.hash='#/onboard';
 }
+ feat/estimated-vs-actual-time
+
+
+ feature/study-pattern-prediction
+
+
+
+
 else if (a === 'undo-tog') {
   if (!pendingUndo) return;
   const { taskId, occurrenceKey: occKey } = pendingUndo;
@@ -1161,7 +1955,10 @@ else if (a === 'undo-dismiss') {
 }
 
 
-else if(a==='ap'){panel();$('#ap').showModal()}else if(a==='apx')$('#ap').close();else if(a==='apr'){S.set={...DEF.set};save();apply();panel()}
+else if(a==='ap'){panel();openDialog($('#ap'))}else if(a==='apx')$('#ap').close();else if(a==='apr'){S.set={...DEF.set};save();apply();panel()}
+
+else if(a==='dup-confirm')$('#dup-dialog').close('confirm')
+else if(a==='dup-cancel')$('#dup-dialog').close('cancel')
 else if(a==='clearDeadline'){
   const field = b.form.elements.deadline;
   field.value = '';
@@ -1205,9 +2002,20 @@ else if (a === 'energy') {
   S.energy = v;
   S.energyDate = localDateKey(new Date());
   // Insights retains seven activity days. Keep today's check-in and up to 28 prior dates separately.
-  const previous = Array.isArray(S.energyCheckins) ? S.energyCheckins : [];
-  S.energyCheckins = previous.filter(row => row?.k !== S.energyDate).slice(-28);
-  S.energyCheckins.push({ k: S.energyDate, e: v });
+  if (!S.demoMode) {
+    const previous = Array.isArray(S.energyCheckins)
+      ? S.energyCheckins
+      : [];
+
+    S.energyCheckins = previous
+      .filter(row => row?.k !== S.energyDate)
+      .slice(-28);
+
+    S.energyCheckins.push({
+      k: S.energyDate,
+      e: v,
+    });
+  }
   save();
   location.hash = '#/today';
 }
@@ -1275,14 +2083,16 @@ else if(a==='ai-save'){
     refreshAiPlanner();
     return;
   }
-  S.tasks.push(...created);
-  aiState.draft=null;
-  aiState.error='';
-  aiState.open=false;
-  save();
-  draw(true);
-  say(`${created.length} ${created.length===1?'task':'tasks'} added from study plan`);
-  $('#single-title')?.focus();
+  confirmDuplicateTasks(created, 'Add', () => {
+    S.tasks.push(...created);
+    aiState.draft=null;
+    aiState.error='';
+    aiState.open=false;
+    save();
+    draw(true);
+    say(`${created.length} ${created.length===1?'task':'tasks'} added from study plan`);
+    $('#single-title')?.focus();
+  });
 }
 else if(a==='pause'){
   if(T.left===0){
@@ -1339,6 +2149,35 @@ else if(a==='tmode'){
   const label=v==='focus'?'Focus timer started':v==='longBreak'?'Long break started':'Short break started';
   say(label);
   paint();
+}
+else if(a==='wl-dismiss'){
+  S.workload = dismissWorkloadSuggestion(S.workload, v, day);
+  persist();
+  draw(true);
+  focusFirst('#workload-title', '#wl-today-title', '#study-recommendations', '#main');
+  say('Workload suggestion dismissed');
+}
+else if(a==='wl-restore'){
+  S.workload = restoreWorkloadSuggestions(S.workload);
+  persist();
+  draw(true);
+  focusFirst('#workload-title', '#main');
+  say('Dismissed workload suggestions restored');
+}
+else if(a==='export-backup'){
+  const backup = createStudyBackup(S);
+  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `sprout-backup-${localDateKey(new Date())}.json`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+  const fb = $('#backup-feedback');
+  if (fb) fb.innerHTML = '<p role="status" class="mut" style="margin:0">Backup downloaded.</p>';
+  say('Study backup downloaded');
 }
 else if(a==='br-dismiss'){
   S.breakReminder=dismissReminder(S.breakReminder);
@@ -1420,7 +2259,8 @@ else if(a==='notify-perm'){
   }catch{
     say('Browser notifications not enabled. In-app alerts remain active.');
   }
-}});
+}
+});
 document.addEventListener('change', e => {
   const input = e.target;
   if (input.hasAttribute('data-br')) {
@@ -1430,6 +2270,40 @@ document.addEventListener('change', e => {
     paint();
     return;
   }
+
+  // Handle priority checkbox filters
+  if (input.dataset.priorityFilter) {
+    const value = input.dataset.priorityFilter;
+    const allPriorities = ['low', 'medium', 'high'];
+
+    if (value === 'all') {
+      taskFilters.priorities = allPriorities;
+    } else {
+      const selected = new Set(taskFilters.priorities);
+
+      if (input.checked) {
+        selected.add(value);
+      } else {
+        selected.delete(value);
+      }
+
+      // Never leave every priority unchecked.
+      taskFilters.priorities = selected.size
+        ? allPriorities.filter(priority => selected.has(priority))
+        : allPriorities;
+    }
+
+    draw(true);
+    return;
+  }
+
+  // Handle task filter dropdowns
+  if (input.dataset.taskFilter) {
+    taskFilters[input.dataset.taskFilter] = input.value;
+    draw(true);
+    return;
+  }
+
   if (input.hasAttribute('data-subject-color')) {
     if (!validColor(input.value)) return;
     S.subjectColors = { ...S.subjectColors, [input.dataset.subjectColor]: input.value };
@@ -1518,35 +2392,81 @@ document.addEventListener('change', e => {
   draw(true);
 
 });
-document.addEventListener('input',e=>{
-  const t=e.target;
-  if(t.id==='nt'||t.id==='bk'){fieldError(t);return}
-  if(t.id==='ai-goals'){aiState.goals=t.value;return}
-  if(t.id==='ai-hours'){aiState.availableHours=t.value;return}
-  if(t.id==='ai-energy'){aiState.energy=t.value;return}
-  if(t.dataset.aiSub){const subs=ensureAiSubjects(),idx=Number(t.dataset.i);if(subs[idx])subs[idx][t.dataset.aiSub]=t.value;return}
-  if(t.dataset.aiEdit&&t.dataset.aiEdit!=='included'){
-    const item=aiState.draft?.items?.[Number(t.dataset.i)];
-    if(!item)return;
-    item[t.dataset.aiEdit]=t.dataset.aiEdit==='m'?(parseInt(t.value,10)||0):t.value;
-    if(t.dataset.aiEdit==='m'&&aiState.draft){
-      const budget=$('#ai-budget');
-      if(budget){
-        const total=aiDraftTotal(aiState.draft);
-        const over=total>aiState.draft.availableMinutes;
-        const count=aiState.draft.items.filter(x=>x.included!==false).length;
-        budget.className=over?'ai-warn':'mut';
-        budget.textContent=`Selected: ${total} min of ${aiState.draft.availableMinutes} min available (${count} ${count===1?'task':'tasks'})${over?' · Over your time limit — adjust minutes or uncheck an item.':''}`;
-      }
+document.addEventListener('input', e => {
+  const t = e.target;
+
+  // Live task search
+  if (t.id === 'task-search') {
+    const cursorStart = t.selectionStart;
+    const cursorEnd = t.selectionEnd;
+
+    taskFilters.search = t.value;
+    draw(true);
+
+    const searchInput = $('#task-search');
+
+    if (searchInput) {
+      searchInput.focus();
+      searchInput.setSelectionRange(cursorStart, cursorEnd);
     }
+
     return;
   }
-  const k=t.dataset.set;if(!k)return;S.set[k]=t.type==='checkbox'?t.checked:t.type==='range'?+t.value:t.value;if(k==='size')$('#szv').textContent=t.value;save();apply()
+    // Keep AI planner inputs synchronized with their state.
+  if (t.id === 'nt' || t.id === 'bk') {
+    fieldError(t);
+    return;
+  }
+
+  if (t.id === 'ai-goals') {
+    aiState.goals = t.value;
+    return;
+  }
+
+  if (t.id === 'ai-hours') {
+    aiState.availableHours = t.value;
+    return;
+  }
+
+  if (t.id === 'ai-energy') {
+    aiState.energy = t.value;
+    return;
+  }
+
+  if (t.dataset.aiSub) {
+    const subs = ensureAiSubjects();
+    const idx = Number(t.dataset.i);
+
+    if (subs[idx]) {
+      subs[idx][t.dataset.aiSub] = t.value;
+    }
+
+    return;
+  }
+
+  if (t.dataset.aiEdit && t.dataset.aiEdit !== 'included') {
+    updateAiDraftItem(t);
+    return;
+  }
+
+  // Existing settings input handling
+  const k = t.dataset.set;
+  if (!k) return;
+
+  S.set[k] = t.type === 'checkbox'
+    ? t.checked
+    : t.type === 'range'
+      ? +t.value
+      : t.value;
+
+  if (k === 'size') $('#szv').textContent = t.value;
+
+  save();
+  apply();
 });
-document.addEventListener('toggle',e=>{if(e.target.id==='ai-planner')aiState.open=e.target.open},true);
 document.addEventListener('submit',e=>{e.preventDefault();const f=e.target,a=f.dataset.a;
-if(a==='add'){const n=parse($('#nt').value);if(!n.length){fieldError($('#nt'),'Enter a task name.');return}S.tasks.push(...n);save();draw();$('#nt').focus();say('Task added')}
-else if(a==='bulk'){const n=parse($('#bk').value);if(!n.length){fieldError($('#bk'),'Type at least one task, one per line.');return}S.tasks.push(...n);save();draw(true);$('#bk').focus();say(n.length+' tasks added')}
+if(a==='add'){const n=parse($('#nt').value);if(!n.length){fieldError($('#nt'),'Enter a task name.');return}confirmDuplicateTasks(n,'Add',()=>{S.tasks.push(...n);save();draw();$('#nt').focus();say('Task added')})}
+else if(a==='bulk'){const n=parse($('#bk').value);if(!n.length){fieldError($('#bk'),'Type at least one task, one per line.');return}confirmDuplicateTasks(n,'Add',()=>{S.tasks.push(...n);save();draw(true);$('#bk').focus();say(n.length+' tasks added')})}
 else if(a==='save'||a==='single') saveTask(f);
 else if(a==='pomo-save'){
   const errEl=f.querySelector('#pomo-error');
@@ -1579,11 +2499,45 @@ else if(a==='pomo-save'){
   say('Timer durations saved');
   paint();
 }
-else if(a==='ai-generate') runAiGeneration();
+else if (a === 'ai-generate') {
+  const data = new FormData(f);
+
+  aiState.goals = String(data.get('goals') || '');
+  aiState.availableHours = String(data.get('availableHours') || '');
+  aiState.energy = String(data.get('energy') || '');
+
+  aiState.subjects = [...f.querySelectorAll('[data-ai-sub-row]')].map(row => ({
+    name: row.querySelector('[data-ai-sub="name"]').value.trim(),
+    priority: row.querySelector('[data-ai-sub="priority"]').value,
+    deadline: row.querySelector('[data-ai-sub="deadline"]').value
+  }));
+
+  runAiGeneration();
+}
 });
 document.addEventListener('keydown',e=>{
+  const dialog = [...document.querySelectorAll('dialog[open]')].pop();
+  if (dialog) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      dialog.close('cancel');
+      return;
+    }
+    if (e.key === 'Tab') {
+      const items = focusableInDialog(dialog);
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if (e.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+        e.preventDefault(); last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+        e.preventDefault(); first.focus();
+      }
+    }
+    return;
+  }
   // Escape leaves the timer, but not while someone is using its settings or history.
-  if(e.key==='Escape'&&T.on&&!$('#ap').open&&!e.target.closest?.('.fs-panels'))location.hash='#/today';
+  if(e.key==='Escape'&&T.on&&!$('dialog[open]')&&!e.target.closest?.('.fs-panels'))location.hash='#/today';
+
   const step={ArrowRight:1,ArrowDown:1,ArrowLeft:-1,ArrowUp:-1}[e.key];
   if(!step||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||!e.target.matches?.('[role="radio"]'))return;
   e.preventDefault();
@@ -1632,6 +2586,33 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   const input = e.target;
+  if (input.id === 'import-backup-file') {
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    file.text().then(raw => {
+      const result = importStudyBackup(storage, raw, DEF, KEY);
+      if (!result.ok) {
+        const fb = $('#backup-feedback');
+        if (fb) {
+          fb.innerHTML = `<div role="alert" class="field-err"><p style="margin:0 0 6px"><strong>Import rejected — your existing data was not changed.</strong></p><ul style="margin:0;padding-left:20px">${result.errors.map(err => `<li>${esc(err)}</li>`).join('')}</ul></div>`;
+        }
+        say('Backup import failed. Existing data unchanged.');
+        return;
+      }
+      S = result.data;
+      apply();
+      draw(true);
+      const fb = $('#backup-feedback');
+      if (fb) fb.innerHTML = '<p role="status" class="mut" style="margin:0">Backup imported successfully.</p>';
+      say('Backup imported successfully');
+    }).catch(() => {
+      const fb = $('#backup-feedback');
+      if (fb) fb.innerHTML = '<p role="alert" class="field-err" style="margin:0">Could not read the selected backup file. Your existing data was not changed.</p>';
+      say('Could not read backup file');
+    });
+    return;
+  }
   if (input.hasAttribute('data-subject-hex')) {
     const key = input.dataset.subjectHex;
     if (!validColor(input.value)) {
@@ -1702,4 +2683,12 @@ document.addEventListener('click', e => {
 
     document.querySelectorAll('[data-subject-hex]')
         .forEach(clearSubjectColorError);
+});
+
+document.addEventListener('change', e => {
+  if (e.target.id !== 'study-task' || e.target.value === 'keep') return;
+  const task = S.tasks.find(t => String(t.id) === e.target.value);
+  T.taskId = task?.id;
+  T.subject = task ? String(task.s || 'General').trim() || 'General' : undefined;
+  persistActiveTimer();
 });

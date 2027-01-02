@@ -31,6 +31,7 @@ export function parseTasks(text, idFactory = () => Date.now()) {
       m: Math.min(180, Math.max(5, parseInt(parts[1], 10) || 25)),
       tiny: parts[2] || 'Start with just 10 minutes: ' + title,
       done: false,
+      
     };
   }).filter(Boolean);
 }
@@ -50,4 +51,91 @@ export function toggleTask(tasks, id, done) {
 
 export function deleteTask(tasks, id) {
   return tasks.filter(task => task.id != id);
+}
+
+export function updateTaskActualTime(tasks, id, actualM) {
+  return tasks.map(task => task.id == id ?{...task, actualM } : task);
+}
+const PRIORITY_ORDER = {
+  high: 0,
+  medium: 1,
+  low: 2,
+};
+
+export function filterAndSortTasks(tasks, filters = {}) {
+  const {
+    search = '',
+    subject = 'all',
+    status = 'all',
+    priorities = ['low', 'medium', 'high'],
+    sortDuration = 'default',
+    sortPriority = 'default'
+  } = filters;
+
+  const query = search.trim().toLowerCase();
+
+  const result = tasks.filter(task => {
+    const matchesSearch =
+      !query || (task.t || '').toLowerCase().includes(query);
+
+    const matchesSubject =
+      subject === 'all' || task.s === subject;
+
+    const matchesStatus =
+      status === 'all' ||
+      (status === 'completed' && task.done) ||
+      (status === 'pending' && !task.done);
+
+    const taskPriorityValue = (task.priority || 'medium').toLowerCase();
+    const matchesPriority = priorities.includes(taskPriorityValue);
+
+    return matchesSearch && matchesSubject && matchesStatus && matchesPriority;
+  });
+
+  return result.sort((a, b) => {
+    if (sortPriority !== 'default') {
+      const priorityA = PRIORITY_ORDER[(a.priority || 'medium').toLowerCase()] ?? 1;
+      const priorityB = PRIORITY_ORDER[(b.priority || 'medium').toLowerCase()] ?? 1;
+
+      const priorityDifference =
+        sortPriority === 'asc'
+          ? priorityA - priorityB
+          : priorityB - priorityA;
+
+      if (priorityDifference !== 0) return priorityDifference;
+    }
+
+    if (sortDuration === 'asc') {
+      return (Number(a.m) || 25) - (Number(b.m) || 25);
+    }
+
+    if (sortDuration === 'desc') {
+      return (Number(b.m) || 25) - (Number(a.m) || 25);
+    }
+
+    return 0;
+  });
+}
+
+export function taskKey(task) {
+  const clean = value =>
+    String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+  const subject = clean(task?.s) || 'general';
+  return subject + '\u0000' + clean(task?.t);
+}
+
+export function findDuplicateTasks(tasks, candidates, ignoreId = null) {
+  const seen = new Set(
+    tasks
+      .filter(task => ignoreId == null || task.id != ignoreId)
+      .map(taskKey)
+  );
+
+  return candidates.filter(task => {
+    const key = taskKey(task);
+    const duplicate = seen.has(key);
+    seen.add(key);
+    return duplicate;
+  });
 }

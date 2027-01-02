@@ -132,7 +132,7 @@ export function mountWeek(root, state, today, { esc, displayDate, save, say, sub
     if (message || JSON.stringify(saved) !== JSON.stringify(weekly)) {
       state.weekly = weekly;
       save();
-      onPlanUpdate();
+      onPlanUpdate?.();
     }
     render();
     if (message) {

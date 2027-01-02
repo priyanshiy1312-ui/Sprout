@@ -157,3 +157,96 @@ it('restores an active focus timer accurately across page reload and handles den
   expect(document.querySelector('#tm').textContent).toBe('00:00');
   expect(document.querySelector('#fm').textContent).toContain('Focus session complete');
 });
+
+it('keeps paused sessions paused across reload and does not duplicate completion records or notifications', async () => {
+  const notifications = [];
+  class MockNotification {
+    static permission = 'granted';
+    static requestPermission = vi.fn(async () => 'granted');
+    constructor(title, options) {
+      notifications.push({ title, body: options?.body });
+    }
+  }
+  vi.stubGlobal('Notification', MockNotification);
+
+  let clock = Date.parse('2026-12-26T10:00:00.000Z');
+  vi.spyOn(Date, 'now').mockImplementation(() => clock);
+
+  await mountApp({ energy: 'low' }, '#/focus');
+  expect(document.querySelector('#tm').textContent).toBe('10:00');
+
+  // Run for 90 seconds, then pause at 08:30
+  clock += 90_000;
+  vi.advanceTimersByTime(90_000);
+  document.querySelector('#pb').click();
+  expect(document.querySelector('#tm').textContent).toBe('08:30');
+  expect(document.querySelector('#pb').textContent).toBe('Resume');
+
+  // Time passes while paused, then page reloads
+  const savedPaused = JSON.parse(localStorage.getItem('sprout.v1'));
+  expect(savedPaused.activeTimer).toMatchObject({ mode: 'focus', run: false, left: 510, endsAt: null });
+
+  clock += 300_000;
+  await mountApp(savedPaused, '#/focus');
+  expect(document.querySelector('#tm').textContent).toBe('08:30');
+  expect(document.querySelector('#pb').textContent).toBe('Resume');
+
+  // Still paused after more time passes
+  clock += 60_000;
+  vi.advanceTimersByTime(60_000);
+  expect(document.querySelector('#tm').textContent).toBe('08:30');
+
+  // Resume and let the session expire while away, then reload
+  document.querySelector('#pb').click();
+  expect(document.querySelector('#pb').textContent).toBe('Pause');
+  const savedRunning = JSON.parse(localStorage.getItem('sprout.v1'));
+
+  clock += 520_000;
+  await mountApp(savedRunning, '#/focus');
+  expect(document.querySelector('#tm').textContent).toBe('00:00');
+  expect(document.querySelector('#pb').textContent).toBe('Restart');
+  const afterComplete = JSON.parse(localStorage.getItem('sprout.v1'));
+  expect(afterComplete.focusHistory).toHaveLength(1);
+  expect(afterComplete.activeTimer.recorded).toBe(true);
+  expect(notifications).toHaveLength(1);
+
+  // Reloading again does not duplicate the record or notification
+  await mountApp(afterComplete, '#/focus');
+  expect(JSON.parse(localStorage.getItem('sprout.v1')).focusHistory).toHaveLength(1);
+  expect(notifications).toHaveLength(1);
+
+  // Stale recorded:false snapshot with an already-recorded sessionId is suppressed and marked recorded
+  const stale = {
+    ...afterComplete,
+    activeTimer: { ...afterComplete.activeTimer, recorded: false },
+  };
+  await mountApp(stale, '#/focus');
+  const afterStale = JSON.parse(localStorage.getItem('sprout.v1'));
+  expect(afterStale.focusHistory).toHaveLength(1);
+  expect(afterStale.activeTimer.recorded).toBe(true);
+  expect(notifications).toHaveLength(1);
+
+  // Completed break does not re-notify on reload
+  await mountApp({
+    ...afterStale,
+    activeTimer: {
+      on: true,
+      mode: 'break',
+      breakType: 'short',
+      total: 300,
+      left: 5,
+      run: true,
+      endsAt: clock + 5_000,
+      recorded: false,
+      sessionId: 'brk-1',
+    },
+  }, '#/focus');
+  clock += 10_000;
+  vi.advanceTimersByTime(10_000);
+  expect(notifications).toHaveLength(2);
+  const afterBreak = JSON.parse(localStorage.getItem('sprout.v1'));
+  expect(afterBreak.activeTimer.recorded).toBe(true);
+
+  await mountApp(afterBreak, '#/focus');
+  expect(notifications).toHaveLength(2);
+});

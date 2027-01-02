@@ -15,12 +15,18 @@
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<header id="hd"><div class="bar"><a class="brand" href="#/"><span aria-hidden="true">🌱</span> Sprout</a><nav id="nav" aria-label="Main"></nav><button id="install-app" class="b o" type="button" hidden>Install Sprout</button></div></header>
+<header id="hd"><div class="bar"><a class="brand" href="#/"><span aria-hidden="true">🌱</span> Sprout</a><nav id="nav" aria-label="Main"></nav><button id="account" class="b o" type="button" aria-haspopup="dialog" hidden></button><button id="install-app" class="b o" type="button" hidden>Install Sprout</button></div></header>
 <div id="err" class="err" role="alert" hidden style="max-width:1100px;margin:16px auto">We couldn’t save your progress in this browser. Your plan still works for this visit.</div>
 <main id="main" tabindex="-1"></main>
 <div id="live" class="sr" role="status" aria-live="polite"></div>
 <div id="update-banner" class="update-banner" role="status" aria-live="polite" hidden><span>A fresh version of Sprout is ready.</span><div class="row"><button id="update-app" class="b" type="button">Update now</button><button id="update-later" class="b o" type="button">Later</button></div></div>
 <dialog id="ap" aria-labelledby="apt"><h2 id="apt">Accessibility</h2><div id="apb"></div><div class="row" style="margin-top:16px"><button class="b" data-a="apx">Done</button><button class="b o" data-a="apr">Reset</button></div></dialog>
+<dialog id="dup-dialog" aria-labelledby="dup-title" aria-describedby="dup-desc"><h2 id="dup-title">Possible duplicate task</h2><div id="dup-desc"></div><div class="row" style="margin-top:16px"><button class="b o" type="button" data-a="dup-cancel" autofocus>Cancel</button><button class="b" type="button" id="dup-confirm" data-a="dup-confirm">Add anyway</button></div></dialog>
+<dialog id="account-dialog" aria-labelledby="account-title"><h2 id="account-title">Sync across devices</h2><p id="account-status" role="status"></p><p id="account-email-shown" class="mut"></p>
+<form id="account-form"><label class="f" for="account-email">Email</label><input id="account-email" name="email" type="email" autocomplete="email" required><label class="f" for="account-password">Password</label><input id="account-password" name="password" type="password" autocomplete="current-password" minlength="8" required><div class="row" style="margin-top:16px"><button class="b" type="submit">Sign in</button><button class="b o" type="button" id="account-create">Create account</button></div></form>
+<div id="account-choice" class="row" style="margin-bottom:16px" hidden><button class="b" type="button" id="account-add">Add it to this account</button><button class="b o" type="button" id="account-replace">Use only this account’s data</button></div>
+<div id="account-signed" class="row" hidden><button class="b" type="button" id="account-now">Sync now</button><button class="b o" type="button" id="account-out">Sign out</button></div>
+<p id="account-message" role="alert"></p><button class="lnk" type="button" id="account-close">Close</button></dialog>
 <script type="module" src="/src/main.js"></script>
 <script type="module" src="/src/pwa.js"></script>
 </body>

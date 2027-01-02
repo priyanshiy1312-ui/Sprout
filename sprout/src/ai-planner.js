@@ -1,6 +1,6 @@
 // Optional AI-assisted study plan generation with strict constraint validation
 // and a deterministic local fallback. No API keys or secrets live in client code.
-import { calendar } from './recurrence.js';
+import { calendar, localDateKey } from './recurrence.js';
 import { deadlineInfo, taskPriority } from './prioritization.js';
 
 export const MIN_AVAILABLE_HOURS = 0.5;
@@ -113,7 +113,7 @@ export function validateRequirements(input, today) {
     };
   }
 
-  const validToday = calendar(today) ? today : new Date().toISOString().slice(0, 10);
+  const validToday = calendar(today) ? today : localDateKey(new Date());
   return {
     value: { goals, availableHours, energy, subjects, today: validToday },
     field: null,

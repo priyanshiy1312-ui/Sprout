@@ -252,3 +252,74 @@ describe('focus timer transitions', () => {
     expect(filterFocusHistory(history, { status: 'interrupted' })).toHaveLength(1);
   });
 });
+
+describe('Demo focus history protection', () => {
+  const now = new Date(2027, 0, 1, 10);
+
+  function completedTimer() {
+    return {
+      ...newFocusTimer(25),
+      left: 0,
+      run: false,
+    };
+  }
+
+  it('marks focus sessions recorded during demo mode', () => {
+    const result = recordFocusSession([], completedTimer(), {
+      now,
+      dateKey: '2027-01-01',
+      demoMode: true,
+    });
+
+    expect(result.entry.demoMode).toBe(true);
+    expect(result.history[0].demoMode).toBe(true);
+    expect(result.timer.recorded).toBe(true);
+  });
+
+  it('preserves the demo marker after serialization and sanitization', () => {
+    const result = recordFocusSession([], completedTimer(), {
+      now,
+      dateKey: '2027-01-01',
+      demoMode: true,
+    });
+
+    const restored = sanitizeFocusHistory(
+      JSON.parse(JSON.stringify(result.history))
+    );
+
+    expect(restored).toHaveLength(1);
+    expect(restored[0].demoMode).toBe(true);
+    expect(restored[0].durationMinutes).toBe(25);
+  });
+
+  it('does not mark genuine focus sessions as demo activity', () => {
+    const result = recordFocusSession([], completedTimer(), {
+      now,
+      dateKey: '2027-01-01',
+      demoMode: false,
+    });
+
+    expect(result.entry).not.toHaveProperty('demoMode');
+
+    const restored = sanitizeFocusHistory(result.history);
+
+    expect(restored).toHaveLength(1);
+    expect(restored[0]).not.toHaveProperty('demoMode');
+  });
+
+  it('preserves backward compatibility with older focus records', () => {
+    const history = [{
+      id: 'legacy-session',
+      completedAt: now.toISOString(),
+      date: '2027-01-01',
+      durationMinutes: 25,
+      mode: 'focus',
+    }];
+
+    const restored = sanitizeFocusHistory(history);
+
+    expect(restored).toHaveLength(1);
+    expect(restored[0].status).toBe('completed');
+    expect(restored[0]).not.toHaveProperty('demoMode');
+  });
+});

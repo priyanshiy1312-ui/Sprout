@@ -29,6 +29,7 @@ _Add your screenshots to a `docs/` folder with these file names._
 - **Demo mode**: loads sample tasks and a week of history in one click
 - **Design decisions page** for judges
 - Empty, loading and storage-error states
+- **Optional cloud sync**: sign in to share tasks and progress across devices
 
 ## Personalized study recommendations
 
@@ -38,6 +39,22 @@ deadline and energy suitability tie, Sprout favours the subject with more
 recorded completions (at least three across two local dates). With too little
 history or a tie, the existing order wins. You can still choose any task or
 show more tasks. Suggestions stay on this device and never reorder your list.
+
+## Personalized study pattern prediction
+
+Sprout analyzes the last 28 days of recorded study activity to discover personal study patterns and generate evidence-based suggestions.
+
+- **Time-of-day patterns:** Visualizes task completions across four periods of the day.
+- **Weekly patterns:** Identifies recurring completion trends across weekdays.
+- **Energy insights:** Compares average recorded task completions across energy levels.
+- **Focus patterns:** Summarizes completed focus sessions and suggests typical session durations.
+- **Personalized suggestions:** Generates recommendations when sufficient historical data is available.
+- **Insufficient-data handling:** Avoids unsupported predictions when study history is limited.
+- **Demo protection:** Disables personalized predictions in demo mode and excludes marked demo focus sessions.
+
+Task-based predictions require at least 10 recorded completions across five distinct days. Energy averages require at least three past check-in days per energy level.
+
+The prediction engine runs locally without requiring an external AI service or API key. Suggestions reflect recorded activity rather than guaranteed productivity.
 
 ## Weekly plan
 
@@ -95,11 +112,44 @@ date on or after the start. Quick add and bulk entry still create one-time tasks
   subject, scheduled date and completion date, even after editing or deleting
   the task. History is stored in this browser.
 
+## Cloud sync (optional)
+
+Without the two settings below, Sprout has no accounts and stores everything in
+this browser, as before.
+
+### Set it up
+1. Create a free project at [supabase.com](https://supabase.com).
+2. In **SQL Editor**, run [`supabase/schema.sql`](supabase/schema.sql). It creates
+   one table with row-level security, so each account can read and change only
+   its own row.
+3. In **Authentication > URL Configuration**, set the **Site URL** to where
+   Sprout is served (`http://localhost:5173` for development).
+4. Copy `.env.example` to `.env.local` and fill in the project URL and the
+   **anon (publishable)** key. Never use the `service_role` (secret) key.
+   On Netlify or Vercel, add the same two variables to the site settings.
+5. Run `npm run dev`. A **Sign in to sync** button appears in the header.
+
+### How it behaves
+- **Synced:** name, subjects, study time, tasks, manual order, weekly plan,
+  completion, energy check-in, focus and workload history, streak, badges, subject colors
+  and timer durations.
+- **Per device:** accessibility settings, today's energy choice, break reminder
+  and the running timer.
+- Signing in keeps what is already on the device and combines it with the account.
+- If two devices change different things, both changes are kept. If they change
+  the same thing, the device edited last wins. Editing beats deleting.
+- Offline changes are saved locally and sent when the connection returns. Sprout
+  also checks for changes when you return to the tab and once a minute.
+- Signing out leaves the data on the device. Signing in with a different account
+  asks before mixing the two.
+- **Load demo tasks** replaces your tasks, on every synced device too.
+- Password reset is not built yet. Reset it from the Supabase dashboard.
+
 ## Accessibility
 Semantic HTML, skip link, visible focus rings, full keyboard navigation, aria-live announcements for timer and task updates, 44px+ touch targets, never relies on colour alone, respects `prefers-reduced-motion` and `prefers-color-scheme`.
 
 ## Run it
-Requires Node.js 18+.
+Requires Node.js 20+.
 
 ```bash
 npm install
@@ -128,21 +178,24 @@ The GitHub Actions workflow at `../.github/workflows/ci.yml` runs the tests and 
 The task planner, storage and focus timer helpers are extracted into `src/planner.js`, `src/storage.js`, and `src/focus-timer.js`. The existing UI in `src/main.js` calls those same functions, so the unit tests cover production logic rather than duplicating its algorithms.
 
 ## Tech
-Vite + plain HTML, CSS and JavaScript. No backend; state is stored in `localStorage`. Typography: Lexend (Google Fonts).
+Vite + plain HTML, CSS and JavaScript. State is stored in `localStorage`; optional sync uses Supabase. Typography: Lexend (Google Fonts).
 
 ## Project structure
 ```
 index.html        page shell
 src/main.js       views, routing, state, timer, accessibility
 src/style.css     design tokens (light/dark/high-contrast) and styles
+src/sync.js       local/cloud merging and sync (no UI)
+src/account.js    sign-in dialog and Supabase calls
+supabase/         database table and access rules
 public/           favicon
 ```
 
 ## Installable offline app (PWA)
 
 Sprout is installable on supported desktop/mobile browsers and uses the same
-`sprout.v1` localStorage data as the regular site. No account, network API,
-migration, or synchronization service was added.
+`sprout.v1` localStorage data as the regular site. It works without an account
+or a network; see [Cloud sync](#cloud-sync-optional) to add one.
 
 1. Run `npm install && npm run build && npm run preview` from `sprout/`.
    Test on localhost (or deploy the `dist/` directory over HTTPS); `npm run dev`
@@ -160,8 +213,7 @@ The build generates `dist/sw.js` with a fingerprinted, precached application
 shell (HTML, CSS, JS, manifest, favicon, PNG install icons). The worker is scoped
 to the deployment directory, so subdirectory hosting is supported. External
 Google Fonts are not cached; offline rendering uses the existing system-font
-fallback. The offline cache stores only static app files; task data remains
-local to each browser/device and is **not** synced between devices.
+fallback. The offline cache stores only static app files, never task data.
 
 On supported mobile browsers, installation may appear under the browser's
 **Add to Home Screen** menu instead of an in-page button. Test actual installation

@@ -36,7 +36,7 @@ const go = route => {
   window.dispatchEvent(new Event('hashchange'));
 };
 const submit = form => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-const key = (target, name) => target.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true }));
+const key = (target, name, init = {}) => target.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, ...init }));
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -44,6 +44,13 @@ beforeEach(() => {
   localStorage.clear();
   vi.stubGlobal('matchMedia', () => ({ matches: true, addListener() {}, removeListener() {} }));
   vi.stubGlobal('scrollTo', vi.fn());
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function (value = '') {
+    if (!this.open) return;
+    this.open = false;
+    this.returnValue = value;
+    this.dispatchEvent(new Event('close'));
+  };
 });
 
 afterEach(() => {
@@ -189,4 +196,72 @@ it('announces timer completion once, through the shared live region', async () =
   expect($('#fm').hasAttribute('aria-live')).toBe(false);
   expect($('#fm').hasAttribute('role')).toBe(false);
   expect(document.querySelectorAll('#main [aria-live]:not([aria-live=off])')).toHaveLength(0);
+});
+
+it('manages focus inside the accessibility dialog and restores it on Escape', async () => {
+  await mount('#/focus');
+  const trigger = $('#main [data-a="ap"]');
+  expect(trigger.getAttribute('aria-haspopup')).toBe('dialog');
+  expect($('#nav [data-a="ap"]').getAttribute('aria-haspopup')).toBe('dialog');
+  expect(trigger.querySelector('[aria-hidden="true"]')?.textContent).toBe('♿');
+
+  trigger.focus();
+  trigger.click();
+  const dialog = $('#ap');
+  const first = dialog.querySelector('input[data-set="dys"]');
+  const last = dialog.querySelector('[data-a="apr"]');
+  expect(dialog.open).toBe(true);
+  expect(focused()).toBe(first);
+
+  last.focus();
+  key(last, 'Tab');
+  expect(focused()).toBe(first);
+  key(first, 'Tab', { shiftKey: true });
+  expect(focused()).toBe(last);
+
+  key(last, 'Escape');
+  expect(dialog.open).toBe(false);
+  expect(location.hash).toBe('#/focus');
+  expect(focused()).toBe(trigger);
+});
+
+it('manages focus and Escape in the duplicate task dialog', async () => {
+  await mount('#/plan');
+  const dialog = $('#dup-dialog');
+  const openDuplicate = () => {
+    $('#single-title').value = 'Task 1';
+    $('form.single-task input[name="s"]').value = 'Maths';
+    const trigger = $('form.single-task button[type="submit"]');
+    trigger.focus();
+    submit($('form.single-task'));
+    return trigger;
+  };
+
+  const cancel = $('[data-a="dup-cancel"]');
+  let trigger = openDuplicate();
+  expect(dialog.open).toBe(true);
+  expect(focused()).toBe(cancel);
+
+  $('#dup-confirm').focus();
+  key($('#dup-confirm'), 'Tab');
+  expect(focused()).toBe(cancel);
+  key(cancel, 'Escape');
+  expect(dialog.open).toBe(false);
+  expect(focused()).toBe(trigger);
+  expect(JSON.parse(localStorage.getItem('sprout.v1')).tasks).toHaveLength(3);
+
+  trigger = openDuplicate();
+  $('#dup-confirm').click();
+  expect(dialog.open).toBe(false);
+  expect(JSON.parse(localStorage.getItem('sprout.v1')).tasks).toHaveLength(4);
+  expect(focused()).toBe($('#single-title'));
+});
+
+it('labels the undo action with the completed task', async () => {
+  await mount('#/today');
+  const checkbox = $('#c1');
+  checkbox.checked = true;
+  checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+  expect($('#undo-toast [data-a="undo-tog"]').getAttribute('aria-label'))
+    .toBe('Undo completing Task 1');
 });
